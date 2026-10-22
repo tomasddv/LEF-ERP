@@ -1,0 +1,43 @@
+{% extends 'base.html' %}{% block pagetitle %}Personalización{% endblock %}{% block crumb %}Personalización{% endblock %}
+{% block content %}
+<div class="page-head"><div><div class="eyebrow">IDENTIDAD VISUAL <span class="eyebrow-line"></span> LEF</div><h1>Tu ERP, a tu manera<span class="dot-accent">.</span></h1><p>Cambiá los colores de fondo, la tipografía y los gráficos. Mirá el resultado al instante y guardalo para que se aplique a todo LEF.</p></div><a class="button ghost" href="/">Volver al inicio →</a></div>
+<div class="appearance-grid">
+  <section class="panel">
+    <div class="panel-head"><div><div class="eyebrow">01 · PUNTO DE PARTIDA</div><h2>Elegí un estilo</h2></div><span class="theme-chip">Vista previa en vivo</span></div>
+    <div class="theme-editor">
+      <div class="preset-list" role="group" aria-label="Estilos predeterminados">
+        <button type="button" class="preset-button" data-theme-preset="dark"><span class="preset-swatch" style="background:linear-gradient(130deg,#090f1a 50%,#62ebc2 50%)"></span><span>Medianoche</span></button>
+        <button type="button" class="preset-button" data-theme-preset="ocean"><span class="preset-swatch" style="background:linear-gradient(130deg,#0b2431 50%,#2dd4bf 50%)"></span><span>Océano</span></button>
+        <button type="button" class="preset-button" data-theme-preset="plum"><span class="preset-swatch" style="background:linear-gradient(130deg,#22172c 50%,#ef99e8 50%)"></span><span>Violeta</span></button>
+        <button type="button" class="preset-button" data-theme-preset="light"><span class="preset-swatch" style="background:linear-gradient(130deg,#edf3f8 50%,#2576ca 50%)"></span><span>Claro</span></button>
+      </div>
+      <form action="/personalizacion" method="post" id="appearanceForm" class="theme-form">
+        <input type="hidden" name="csrf" value="{{csrf}}">
+        <div class="setting-section"><div><h3>Fondo y contenido</h3><small>Elegí cada color o ingresá su código hexadecimal.</small></div>
+          <div class="theme-field-grid">
+            <label class="theme-field"><span>Color de fondo</span><span class="color-picker-wrap"><input type="color" name="background" value="{{theme.background}}" aria-label="Color de fondo"><output data-color-label="background">{{theme.background}}</output></span></label>
+            <label class="theme-field"><span>Color de texto</span><span class="color-picker-wrap"><input type="color" name="text_color" value="{{theme.text_color}}" aria-label="Color de texto"><output data-color-label="text_color">{{theme.text_color}}</output></span></label>
+            <label class="theme-field"><span>Color de acento</span><span class="color-picker-wrap"><input type="color" name="accent_color" value="{{theme.accent_color}}" aria-label="Color de acento"><output data-color-label="accent_color">{{theme.accent_color}}</output></span></label>
+          </div>
+        </div>
+        <div class="setting-section"><div><h3>Tipografía</h3><small>Se aplica a menús, tarjetas, tablas y títulos.</small></div><label class="theme-field" for="font-family">Fuente de LEF</label><select name="font_family" id="font-family" aria-label="Tipografía del sistema">{% for font in fonts %}<option value="{{font}}" {% if theme.font_family == font %}selected{% endif %}>{{font}}</option>{% endfor %}</select><div class="font-preview" id="fontPreview">Ventas, productos y proveedores <strong>LEF</strong> 12345</div></div>
+        <div class="setting-section"><div><h3>Paleta de gráficos</h3><small>Tres colores independientes para los indicadores y gráficos del panel.</small></div><div class="theme-field-grid">
+          <label class="theme-field"><span>Ventas</span><span class="color-picker-wrap"><input type="color" name="chart_primary" value="{{theme.chart_primary}}" aria-label="Color del gráfico de ventas"><output data-color-label="chart_primary">{{theme.chart_primary}}</output></span></label>
+          <label class="theme-field"><span>Inventario</span><span class="color-picker-wrap"><input type="color" name="chart_secondary" value="{{theme.chart_secondary}}" aria-label="Color del gráfico de inventario"><output data-color-label="chart_secondary">{{theme.chart_secondary}}</output></span></label>
+          <label class="theme-field"><span>Destacados</span><span class="color-picker-wrap"><input type="color" name="chart_tertiary" value="{{theme.chart_tertiary}}" aria-label="Color para destacados"><output data-color-label="chart_tertiary">{{theme.chart_tertiary}}</output></span></label>
+        </div></div>
+        <p class="appearance-note" id="contrastNotice" role="status">Consejo: mantené buen contraste entre fondo y texto para facilitar la lectura.</p>
+        <div class="appearance-actions"><button type="button" class="button ghost" id="resetAppearance">Restablecer colores</button><button class="button primary" type="submit">Guardar diseño ✓</button></div>
+        <small class="appearance-disclaimer">Las preferencias se aplican a todas las sesiones de esta instancia y se conservan en PostgreSQL. Restablecer no cambia el diseño guardado hasta presionar Guardar.</small>
+      </form>
+    </div>
+  </section>
+  <aside class="panel preview-panel"><div class="panel-head"><div><div class="eyebrow">02 · ASÍ SE VERÁ TU PANEL</div><h2>Vista previa</h2></div></div><div class="visual-preview">
+    <div class="preview-nav"><span class="preview-mark">L<span>•</span></span><span><b>LEF</b><small>ERP COMERCIAL</small></span><span class="preview-badge">EN LÍNEA</span></div>
+    <div class="preview-intro"><small>RESUMEN GENERAL</small><h3>Centro de operaciones<span class="dot-accent">.</span></h3></div>
+    <div class="preview-kpis"><div><span>VENTAS DEL MES</span><strong>$ 2.450.000</strong><small>↑ Rendimiento</small></div><div><span>STOCK DISPONIBLE</span><strong>1.286</strong><small>Unidades</small></div></div>
+    <div class="preview-chart"><div class="preview-chart-heading"><b>Ventas mensuales</b><span>Últimos 6 meses</span></div><div class="preview-chart-bars"><i style="height:32%"></i><i style="height:65%"></i><i style="height:47%"></i><i style="height:76%"></i><i style="height:54%"></i><i style="height:96%"></i></div><div class="preview-chart-labels"><span>MAY</span><span>JUN</span><span>JUL</span><span>AGO</span><span>SEP</span><span>OCT</span></div></div>
+    <div class="preview-samples"><span><i></i> Ventas</span><span><i></i> Inventario</span><span><i></i> Destacados</span></div>
+  </div><div class="preview-hint">La muestra cambia mientras seleccionás nuevos colores. No modifica ventas ni stock.</div></aside>
+</div>
+{% endblock %}

@@ -1,0 +1,4 @@
+{% extends 'base.html' %}{% block pagetitle %}Etiqueta {{product.sku}}{% endblock %}{% block crumb %}Catálogo / Código de barras{% endblock %}{% block content %}
+<div class="page-head no-print"><div><div class="eyebrow">ETIQUETAS DE IDENTIFICACIÓN</div><h1>Código de barras<span class="dot-accent">.</span></h1><p>Etiqueta Code128 para lectores estándar. También podés utilizar el EAN de fábrica.</p></div><button class="button primary" onclick="window.print()">⎙ Imprimir etiqueta</button></div>
+<div class="label-paper"><div class="label-brand">LEF / PRODUCTO</div><h3>{{product.name}}</h3><div class="label-svg">{{barcode_svg|safe}}</div><div class="mono">{{product.ean or product.barcode}}</div><small>Referencia interna: {{product.sku}}</small></div>
+{% endblock %}
