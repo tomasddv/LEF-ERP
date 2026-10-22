@@ -1,0 +1,25 @@
+LEF ERP 2.2 - NUEVO LECTOR DE CODIGOS DE BARRAS
+
+El repositorio actual puede actualizarse sin borrar la base de datos de Neon.
+
+PASOS PARA GITHUB Y RENDER
+1. Descargá LEF_ERP_2_2_SOLO_CAMBIOS.zip y descomprimilo.
+2. Entrá a https://github.com/tomasddv/LEF-ERP en la rama main.
+3. Seleccioná Add file > Upload files y arrastrá los archivos y carpetas descomprimidos
+   de forma que conserven sus rutas: main.py, storage.py, templates/ventas.html,
+   templates/base.html, static/app.js, static/style.css, README.md, tests/test_e2e.py.
+4. Si GitHub solicita confirmar el reemplazo de archivos existentes, confirmá y
+   realizá un commit con mensaje 'LEF ERP 2.2 - lector de codigos'.
+5. Si Render tiene Auto-Deploy activado, se actualizará con el commit. En caso contrario,
+   Render > LEF-ERP > Manual Deploy > Deploy latest commit.
+6. Conservá las variables DATABASE_URL, APP_PASSWORD, SECRET_KEY, etc. NO cambies
+   la base de datos ni sus credenciales.
+7. Cuando el despliegue finalice, en LEF abrí Ventas > Caja rápida y escaneá la etiqueta.
+
+NOTAS
+- El lector USB/Bluetooth debe funcionar como teclado (modo HID) y agregar Enter al finalizar.
+- Las etiquetas LEF usan Code128, o podés ingresar el EAN de fábrica en la ficha.
+- No se confirma la venta hasta pulsar 'Confirmar venta y descontar stock'.
+- Sin precio, sin stock, código desconocido o ambiguo: LEF muestra advertencia.
+- Este módulo es para comprobantes internos, no facturas fiscales ante ARCA.
+- La nueva versión no cambia la estructura de PostgreSQL ni agrega dependencias.

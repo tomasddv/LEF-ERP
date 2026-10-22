@@ -8,7 +8,7 @@ from decimal import Decimal
 import os
 from pathlib import Path
 from sqlalchemy import (create_engine, MetaData, Table, Column, Integer, String, Float,
-                        Numeric, DateTime, ForeignKey, UniqueConstraint, select, func, and_, desc, text)
+                        Numeric, DateTime, ForeignKey, UniqueConstraint, select, func, and_, or_, desc, text)
 from sqlalchemy.pool import NullPool
 from pricing import landed_cost, suggested_price, reorder_calculation
 
@@ -208,6 +208,27 @@ def list_products(limit=400,q=''):
     return all_rows(stmt)
 
 def get_product(pid): return one_row(select(products).where(products.c.id==int(pid)))
+
+def get_products_by_ids(ids):
+    ids=list(ids)
+    return all_rows(select(products).where(products.c.id.in_(ids))) if ids else []
+
+def current_stock(pid):
+    with ENGINE.connect() as c:return stock_for(c,int(pid))
+
+def find_product_by_scan(code):
+    """Resolve scanner input against EAN, internal barcode or SKU, without fuzzy matching.
+
+    Never guess which product to sell if independent identifiers collide.
+    Preserve leading zeros in EAN/UPC codes.
+    """
+    code=str(code or '').strip()
+    if not code or len(code)>80:raise ValueError('Código vacío o demasiado largo.')
+    rows=all_rows(select(products).where(or_(products.c.ean==code,
+        products.c.barcode==code,func.upper(products.c.sku)==code.upper())).limit(2))
+    if len(rows)>1:raise ValueError('Código compartido por varios productos. Revisá los EAN del catálogo.')
+    if not rows:raise ValueError(f'Código {code} no encontrado. Registralo en Catálogo o verificá el EAN.')
+    return rows[0]
 
 def get_offers(product_id=None):
     stmt=select(offers,suppliers.c.name.label('supplier'),products.c.name.label('product_name'),

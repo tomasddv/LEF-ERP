@@ -355,24 +355,59 @@ def ventas(request:Request):
     total=sum(r['subtotal'] for r in cart)
     return render(request,'ventas.html',cart=cart,total=total,products=[p for p in prods if p['stock']>0],sales=db.recent_sales(12))
 
+def append_to_cart(request:Request,pid:int,qty:int,price:float):
+    """Shared validation for keyboard entry and USB/Bluetooth barcode readers."""
+    product=db.get_product(pid)
+    if not product:raise ValueError('Producto inexistente.')
+    if qty<1 or price is None or price<0:raise ValueError('Cantidad o precio inválido.')
+    cart=request.session.get('cart',[])
+    old=next((x for x in cart if x['product_id']==pid),None)
+    if not old and len(cart)>=18:raise ValueError('Máximo 18 productos distintos por comprobante.')
+    stock=db.current_stock(pid)
+    reserved=sum(x['qty'] for x in cart if x['product_id']==pid)
+    if stock-reserved<qty:raise ValueError(f'Stock disponible para agregar: {max(stock-reserved,0)}.')
+    if old:
+        if abs(old['price']-price)>.001:raise ValueError('Quitá el producto antes de cambiar el precio.')
+        old['qty']+=qty
+    else:cart.append({'product_id':pid,'qty':qty,'price':price})
+    request.session['cart']=cart
+    return product
+
+@app.post('/ventas/escanear')
+async def scan_to_cart(request:Request):
+    """Small JSON response; scanners act as keyboards and normally send Enter."""
+    f=await verified_form(request)
+    try:
+        product=db.find_product_by_scan(f.get('barcode',''))
+        pid=product['id']
+        current=next((x for x in request.session.get('cart',[]) if x['product_id']==pid),None)
+        if current:
+            price=current['price']  # Preserve manually overridden price.
+        else:
+            suggested=[o['suggested'] for o in db.get_offers(pid) if o['suggested'] is not None and o['suggested']>0]
+            if not suggested:
+                raise ValueError('Producto sin precio sugerido. Cargá un costo o agregalo manualmente con un precio.')
+            price=round(min(suggested),2)
+        append_to_cart(request,pid,1,price)
+        cart=request.session['cart']
+        ids={x['product_id'] for x in cart}
+        # Only up to 18 product lookups, never load the full catalog.
+        names={x['id']:x for x in db.get_products_by_ids(ids)}
+        items=[{'product_id':r['product_id'],'name':names[r['product_id']]['name'],
+                'sku':names[r['product_id']]['sku'],'qty':r['qty'],'price':r['price'],
+                'subtotal':round(r['qty']*r['price'],2)} for r in cart]
+        return JSONResponse({'ok':True,'name':product['name'],'sku':product['sku'],
+            'quantity':next(x['qty'] for x in cart if x['product_id']==pid),
+            'items':items,'total':round(sum(r['subtotal'] for r in items),2),
+            'distinct':len(items)})
+    except ValueError as err:
+        return JSONResponse({'ok':False,'error':str(err)},status_code=422)
+
 @app.post('/ventas/agregar')
 async def add_to_cart(request:Request):
     f=await verified_form(request);pid=i(f.get('pid'));qty=i(f.get('qty'));price=n(f.get('price'),None)
     try:
-        product=db.get_product(pid)
-        if not product:raise ValueError('Producto inexistente.')
-        if qty<1 or price is None or price<0:raise ValueError('Cantidad o precio inválido.')
-        cart=request.session.get('cart',[])
-        if len(cart)>=18:raise ValueError('Máximo 18 renglones por comprobante.')
-        stock=db.stock_map().get(pid,0)
-        reserved=sum(x['qty'] for x in cart if x['product_id']==pid)
-        if stock-reserved<qty:raise ValueError(f'Stock disponible: {stock-reserved}.')
-        old=next((x for x in cart if x['product_id']==pid),None)
-        if old:
-            if abs(old['price']-price)>.001:raise ValueError('Quitá el producto antes de cambiar el precio.')
-            old['qty']+=qty
-        else:cart.append({'product_id':pid,'qty':qty,'price':price})
-        request.session['cart']=cart
+        append_to_cart(request,pid,qty,price)
         flash(request,'Producto agregado al carrito.')
     except ValueError as err:flash(request,str(err),'error')
     return go('/ventas')

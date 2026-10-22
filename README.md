@@ -1,6 +1,17 @@
-# LEF ERP 2.1 — Render Free (512 MB RAM)
+# LEF ERP 2.2 — Render Free (512 MB RAM)
 
 Sistema web liviano para proveedores, listas de precio, comparación de costos, catálogo interno, inventario, punto de venta con **comprobantes internos**, códigos de barras y reposición según ventas. **No emite comprobantes fiscales ante ARCA.**
+
+## Nuevo en LEF 2.2 — Escaneo de códigos de barras en Ventas
+
+Conectá un lector **USB o Bluetooth en modo teclado/HID** que lea Code128 y EAN/UPC. En el menú **Ventas → Caja rápida · Lector de códigos**, enfocá el campo y escaneá el código (o escribilo manualmente y presioná Enter). Cada lectura agrega **una unidad** al carrito sin descontar stock hasta confirmar la venta. Si pasás el mismo código otra vez, acumula la cantidad y mantiene un precio editado manualmente. La pantalla se actualiza sin recargarse y reproduce una señal sonora breve cuando el navegador lo permite.
+
+- Acepta **EAN/UPC de fábrica** guardado en la ficha del producto y **código interno de LEF** (ejemplo: `PRD-000001`, etiqueta Code128). Los ceros iniciales se conservan.
+- Código inexistente, ambiguo entre productos, sin costo/precio calculado o sin stock: **mensaje de error**, no se incorpora la unidad.
+- Hasta **18 artículos diferentes por comprobante** y sin exceder stock disponible. La venta se confirma por separado con **Confirmar venta y descontar stock**.
+- Para un artículo sin precio de proveedor, primero cargá el costo o agregalo **manualmente** con el precio.
+- El lector necesita configurarse para **enviar Enter al finalizar** cada lectura. No requiere drivers especiales ni integración con cámara; la interfaz también admite tipeo manual.
+- No cambia la estructura de PostgreSQL, no requiere migración ni nuevas librerías y mantiene la compatibilidad con Render Free.
 
 ## Qué incluye
 
