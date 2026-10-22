@@ -1,25 +1,15 @@
-LEF ERP 2.2 - NUEVO LECTOR DE CODIGOS DE BARRAS
+LEF ERP 2.3 — ACTUALIZACIÓN DEL BUSCADOR DE CÓDIGOS
 
-El repositorio actual puede actualizarse sin borrar la base de datos de Neon.
+Tu base de datos de Neon no necesita cambios.
+1. Hacé una copia del repositorio antes de actualizar.
+2. Descomprimí el ZIP y mantené las carpetas "templates", "static" y "tests".
+3. Reemplazá los archivos correspondientes en el repositorio GitHub "LEF-ERP" (rama main).
+4. Render desplegará automáticamente si Auto-Deploy está activo. Si no, hacé Manual Deploy desde Render.
+5. Abrí Ventas: aparece Buscador de productos debajo del lector de barras.
+6. Probá buscando un código interno PRD-..., el código del proveedor o parte del nombre.
+7. Seleccioná "+ Agregar" y verificá el carrito antes de confirmar venta.
 
-PASOS PARA GITHUB Y RENDER
-1. Descargá LEF_ERP_2_2_SOLO_CAMBIOS.zip y descomprimilo.
-2. Entrá a https://github.com/tomasddv/LEF-ERP en la rama main.
-3. Seleccioná Add file > Upload files y arrastrá los archivos y carpetas descomprimidos
-   de forma que conserven sus rutas: main.py, storage.py, templates/ventas.html,
-   templates/base.html, static/app.js, static/style.css, README.md, tests/test_e2e.py.
-4. Si GitHub solicita confirmar el reemplazo de archivos existentes, confirmá y
-   realizá un commit con mensaje 'LEF ERP 2.2 - lector de codigos'.
-5. Si Render tiene Auto-Deploy activado, se actualizará con el commit. En caso contrario,
-   Render > LEF-ERP > Manual Deploy > Deploy latest commit.
-6. Conservá las variables DATABASE_URL, APP_PASSWORD, SECRET_KEY, etc. NO cambies
-   la base de datos ni sus credenciales.
-7. Cuando el despliegue finalice, en LEF abrí Ventas > Caja rápida y escaneá la etiqueta.
-
-NOTAS
-- El lector USB/Bluetooth debe funcionar como teclado (modo HID) y agregar Enter al finalizar.
-- Las etiquetas LEF usan Code128, o podés ingresar el EAN de fábrica en la ficha.
-- No se confirma la venta hasta pulsar 'Confirmar venta y descontar stock'.
-- Sin precio, sin stock, código desconocido o ambiguo: LEF muestra advertencia.
-- Este módulo es para comprobantes internos, no facturas fiscales ante ARCA.
-- La nueva versión no cambia la estructura de PostgreSQL ni agrega dependencias.
+Archivos modificados: storage.py, main.py, templates/ventas.html, templates/base.html,
+static/app.js, static/style.css, tests/test_e2e.py, README.md.
+No subas credenciales, secretos, archivos .env ni la base SQLite a GitHub.
+NOTA: Comprobantes internos no fiscales, sin integración ARCA.

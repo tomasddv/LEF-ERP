@@ -59,6 +59,45 @@ def test_erp():
         assert r.status_code==200
         assert db.stock_map()[pid]==10
         assert not [p for p in db.alerts() if p['alert']]
+        # Barcode reader: internal Code128 and EAN with leading zeros must both work.
+        assert c.post('/ventas/escanear',data={'barcode':p['sku']}).status_code==403
+        for code in [p['sku'],p['sku']]:
+            response=c.post('/ventas/escanear',data={'csrf':tk,'barcode':code})
+            assert response.status_code==200, response.text
+            assert response.json()['ok'] and response.json()['quantity'] in (1,2)
+        # Search by internal SKU, supplier reference, name and factory EAN.
+        assert c.get('/ventas/buscar?q=1').json()['results']==[]
+        assert c.get('/ventas/buscar?q=1001').json()['results'][0]['id']==pid
+        assert c.get('/ventas/buscar?q=501').json()['results'][0]['sku']==p['sku']
+        assert c.get('/ventas/buscar?q=conector').json()['results'][0]['stock']==10
+        assert c.get('/ventas/buscar?q=PRD-000001').json()['results'][0]['price']==1500
+        assert c.get('/ventas/buscar?q=%25').json()['results']==[]  # wildcard is literal
+        assert c.post('/ventas/seleccionar',data={'pid':pid}).status_code==403
+        added=c.post('/ventas/seleccionar',data={'csrf':tk,'pid':pid})
+        assert added.status_code==200 and added.json()['quantity']==3
+        assert db.stock_map()[pid]==10
+        assert 'posSearchInput' in c.get('/ventas').text
+        assert 'posSearchResults' in c.get('/ventas').text
+        c.post('/ventas/quitar',data={'csrf':tk,'pid':pid})
+        for code in [p['sku'],p['sku']]:
+            assert c.post('/ventas/escanear',data={'csrf':tk,'barcode':code}).status_code==200
+        assert c.post('/ventas/seleccionar',data={'csrf':tk,'pid':'not-a-number'}).status_code==422
+        assert len(c.get('/ventas').text)>0
+        assert db.stock_map()[pid]==10  # still not sold
+        assert c.post('/ventas/escanear',data={'csrf':tk,'barcode':'UNKNOWN'}).status_code==422
+        db.edit_product(pid,ean='0001234567890')
+        scanned=c.post('/ventas/escanear',data={'csrf':tk,'barcode':'0001234567890'})
+        assert scanned.status_code==200 and scanned.json()['quantity']==3
+        assert c.get('/ventas/buscar?q=000123').json()['results'][0]['ean']=='0001234567890'
+        assert round(scanned.json()['total'],2)==4500
+        # A manually overridden price is retained when scanning the same SKU.
+        c.post('/ventas/quitar',data={'csrf':tk,'pid':pid})
+        r=c.post('/ventas/agregar',data={'csrf':tk,'pid':pid,'qty':3,'price':'1800'})
+        assert r.status_code==200
+        same=c.post('/ventas/escanear',data={'csrf':tk,'barcode':p['sku']})
+        assert same.status_code==200 and same.json()['quantity']==4
+        assert same.json()['items'][0]['price']==1800
+        c.post('/ventas/quitar',data={'csrf':tk,'pid':pid})
         r=c.post('/ventas/agregar',data={'csrf':tk,'pid':pid,'qty':3,'price':'1800'})
         assert r.status_code==200
         assert db.stock_map()[pid]==10 # cart doesn't deduct
@@ -91,6 +130,21 @@ def test_erp():
             'cost_0':'100.50','units_0':'1','freight_0':'0','extras_0':'0','link_0':''})
         assert r.status_code==200,r.text[:300]
         assert len(db.list_products())==2
+        new_product=next(r for r in db.list_products() if r['id'] != pid)
+        assert c.post('/ventas/escanear',data={'csrf':tk,'barcode':new_product['barcode']}).status_code==422  # no price
+        assert c.get('/ventas/buscar?q=Z2').json()['results'][0]['price'] is not None
+        assert c.get('/ventas/buscar?q=Z2').json()['results'][0]['stock']==0
+        assert c.post('/ventas/seleccionar',data={'csrf':tk,'pid':new_product['id']}).status_code==422
+        # Stock cannot be oversubscribed in the cart, even by rapid repeated scans.
+        for _ in range(7):
+            assert c.post('/ventas/escanear',data={'csrf':tk,'barcode':p['sku']}).status_code==200
+        assert c.post('/ventas/escanear',data={'csrf':tk,'barcode':p['sku']}).status_code==422
+        assert db.stock_map()[pid]==7
+        c.post('/ventas/quitar',data={'csrf':tk,'pid':pid})
+        # Two products may not claim the same readable identifier.
+        db.edit_product(new_product['id'],ean=p['sku'])
+        collision=c.post('/ventas/escanear',data={'csrf':tk,'barcode':p['sku']})
+        assert collision.status_code==422 and 'varios productos' in collision.json()['error']
         # Inventory must not allow negative adjustment.
         try:db.move_stock(pid,-99,'AJUSTE');assert False
         except ValueError:pass

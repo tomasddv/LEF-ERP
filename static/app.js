@@ -69,3 +69,186 @@ if(saleProduct){saleProduct.addEventListener('change',()=>{const price=saleProdu
   editor.addEventListener('change',apply);
   apply();
 })();
+
+// Keyboard-wedge scanner (USB/Bluetooth HID). This adds only ~4 KB and no libraries.
+(() => {
+  const form = document.getElementById('scanForm');
+  if (!form) return;
+  const codeInput = document.getElementById('scanCode');
+  const status = document.getElementById('scanStatus');
+  const list = document.getElementById('cartList');
+  const count = document.getElementById('cartCount');
+  const total = document.getElementById('cartTotal');
+  const confirm = document.getElementById('confirmSale');
+  const csrf = form.elements.namedItem('csrf').value;
+  const money = n => new Intl.NumberFormat('es-AR', {style:'currency',currency:'ARS'}).format(Number(n)||0);
+  let pending = Promise.resolve();
+  let audio;
+  const beep = ok => {
+    try {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) return;
+      audio ??= new Audio();
+      if (audio.state === 'suspended') audio.resume().catch(()=>{});
+      const oscillator=audio.createOscillator(), gain=audio.createGain();
+      oscillator.type='sine'; oscillator.frequency.value=ok?990:240;
+      gain.gain.setValueAtTime(.045,audio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.11);
+      oscillator.connect(gain);gain.connect(audio.destination);
+      oscillator.start();oscillator.stop(audio.currentTime+.12);
+    } catch (_) { /* The visual status is enough if audio is unavailable. */ }
+  };
+  const elem=(tag,className,text)=>{
+    const x=document.createElement(tag);
+    if(className)x.className=className;
+    if(text!==undefined)x.textContent=String(text);
+    return x;
+  };
+  const renderCart = data => {
+    list.replaceChildren();
+    for (const row of data.items) {
+      const wrapper=elem('div','cart-row');
+      wrapper.appendChild(elem('div','product-badge',row.name.slice(0,2).toUpperCase()));
+      const info=elem('div','cart-line');
+      info.appendChild(elem('strong',null,row.name));
+      info.appendChild(elem('small',null,`${row.qty} × ${money(row.price)}`));
+      wrapper.appendChild(info);
+      wrapper.appendChild(elem('b',null,money(row.subtotal)));
+      const remove=document.createElement('form');remove.method='post';remove.action='/ventas/quitar';
+      for(const [name,value] of [['csrf',csrf],['pid',row.product_id]]){
+        const input=document.createElement('input');input.type='hidden';input.name=name;input.value=String(value);remove.appendChild(input);
+      }
+      const button=elem('button','trash','✕');button.type='submit';button.title='Quitar';
+      remove.appendChild(button);wrapper.appendChild(remove);list.appendChild(wrapper);
+    }
+    count.textContent=`${data.distinct} renglones`;
+    total.textContent=money(data.total);
+    confirm.disabled=data.distinct===0;
+  };
+  const setStatus=(message,ok)=>{
+    status.textContent=message;
+    status.classList.toggle('scan-error',!ok);
+    status.classList.toggle('scan-success',ok);
+    beep(ok);
+  };
+  async function send(code){
+    const body=new URLSearchParams({csrf,barcode:code});
+    try {
+      const resp=await fetch(form.action,{method:'POST',body,credentials:'same-origin',
+        headers:{'Accept':'application/json'}});
+      if(resp.redirected || !resp.headers.get('content-type')?.includes('application/json'))
+        throw new Error('Tu sesión venció. Actualizá la página e ingresá de nuevo.');
+      const data=await resp.json();
+      if(!resp.ok || !data.ok)throw new Error(data.error||'No se pudo agregar el producto.');
+      renderCart(data);
+      setStatus(`✓ ${data.name} (${data.sku}) · ${data.quantity} en el carrito`,true);
+    }catch(err){setStatus(`✕ ${err.message||'Error de conexión.'}`,false)}
+    finally{
+      // Keep scanner focus but don't steal it from manual price/customer inputs.
+      if(document.activeElement===document.body || document.activeElement===codeInput)codeInput.focus();
+    }
+  }
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const code=codeInput.value.trim();
+    if(!code){status.textContent='Ingresá un código para buscar.';codeInput.focus();return}
+    codeInput.value='';
+    pending=pending.then(()=>send(code)); // Queue rapid consecutive scans in order.
+    codeInput.focus();
+  });
+
+
+  // Fast product lookup by LEF SKU, EAN, supplier code or description.
+  const searchInput=document.getElementById('posSearchInput');
+  const searchResults=document.getElementById('posSearchResults');
+  const searchHelp=document.getElementById('posSearchHelp');
+  if(searchInput && searchResults && searchHelp){
+    let searchTimer,activeSearch=null,requestId=0;
+    const searchMessage=(text,kind='')=>{
+      searchResults.replaceChildren();
+      const notice=elem('p','pos-search-empty '+kind,text);
+      searchResults.appendChild(notice);
+    };
+    const doSearch=async()=>{
+      const query=searchInput.value.trim();
+      ++requestId;const id=requestId;
+      if(activeSearch)activeSearch.abort();
+      if(query.length<2){searchMessage('Escribí un código o descripción para ver resultados.');searchHelp.textContent='Ingresá 2 o más caracteres.';return;}
+      activeSearch=new AbortController();
+      searchMessage('Buscando en el catálogo…');
+      try{
+        const resp=await fetch(`/ventas/buscar?q=${encodeURIComponent(query)}`,{signal:activeSearch.signal,credentials:'same-origin',headers:{'Accept':'application/json'}});
+        if(resp.redirected||!resp.headers.get('content-type')?.includes('application/json'))throw Error('Tu sesión venció. Actualizá la página.');
+        if(!resp.ok)throw Error('No se pudo consultar el catálogo.');
+        const data=await resp.json();
+        if(id!==requestId)return;
+        searchResults.replaceChildren();
+        searchHelp.textContent=`${data.results.length} producto(s) encontrado(s) · máximo 12 resultados por búsqueda.`;
+        if(!data.results.length){searchMessage(data.message||'No se encontraron productos.');return;}
+        for(const p of data.results){
+          const row=elem('div','pos-result');
+          const info=elem('div','pos-result-detail');
+          info.appendChild(elem('strong',null,p.name));
+          const codes=elem('small','pos-result-codes',p.sku+(p.ean?' · EAN '+p.ean:''));
+          info.appendChild(codes);
+          if(p.supplier_codes.length){
+            const refs=elem('small','pos-result-codes',p.supplier_codes.map(s=>`${s.supplier}: ${s.code}`).join(' · '));
+            info.appendChild(refs);
+          }
+          row.appendChild(info);
+          const numbers=elem('div','pos-result-numbers');
+          numbers.appendChild(elem('b',null,p.price!==null?money(p.price):'Sin precio'));
+          numbers.appendChild(elem('small',p.stock>p.in_cart?'pos-stock-good':'pos-stock-empty',
+            `Stock: ${p.stock} · Carrito: ${p.in_cart}`));
+          row.appendChild(numbers);
+          const add=elem('button','button primary pos-result-add','+ Agregar');
+          add.type='button';
+          add.disabled=p.stock<=p.in_cart||p.price===null;
+          add.title=p.price===null?'Cargá un costo en la ficha o ingresá el precio manualmente':
+            p.stock<=p.in_cart?'Sin stock disponible para agregar':'Agregar una unidad al carrito';
+          add.addEventListener('click',()=>{
+            add.disabled=true;
+            pending=pending.then(async()=>{
+            try{
+              const body=new URLSearchParams({csrf,pid:String(p.id)});
+              const resp=await fetch('/ventas/seleccionar',{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});
+              if(resp.redirected||!resp.headers.get('content-type')?.includes('application/json'))throw Error('Tu sesión venció. Actualizá la página.');
+              const data=await resp.json();
+              if(!resp.ok||!data.ok)throw Error(data.error||'No se pudo agregar.');
+              renderCart(data);
+              setStatus(`✓ ${data.name} agregado desde la búsqueda`,true);
+              searchHelp.textContent=`✓ ${data.name} agregado al carrito.`;
+              // Refresh stock/cart quantities; don't steal focus from the search box.
+              await doSearch();
+            }catch(e){
+              searchHelp.textContent='✕ '+(e.message||'Error al agregar producto.');
+              beep(false);
+              add.disabled=false;
+            }
+            });
+          });
+          row.appendChild(add);
+          searchResults.appendChild(row);
+        }
+      }catch(e){
+        if(e.name==='AbortError')return;
+        if(id===requestId)searchMessage(e.message||'Error de conexión.','pos-search-error');
+      }
+    };
+    searchInput.addEventListener('input',()=>{
+      clearTimeout(searchTimer);
+      ++requestId;
+      if(activeSearch)activeSearch.abort();
+      searchMessage('Buscando en el catálogo…');
+      searchTimer=setTimeout(doSearch,220);
+    });
+    searchInput.addEventListener('keydown',e=>{
+      if(e.key==='Enter'){
+        e.preventDefault();clearTimeout(searchTimer);
+        doSearch();
+      }
+    });
+    searchMessage('Buscá el código de un producto para empezar.');
+  }
+
+})();

@@ -373,6 +373,54 @@ def append_to_cart(request:Request,pid:int,qty:int,price:float):
     request.session['cart']=cart
     return product
 
+def pos_price(pid,cart):
+    current=next((x for x in cart if x['product_id']==pid),None)
+    if current:return current['price']
+    prices=[o['suggested'] for o in db.get_offers(pid) if o['suggested'] is not None and o['suggested']>0]
+    if not prices:raise ValueError('Producto sin precio sugerido. Cargá un costo o agregalo manualmente con un precio.')
+    return round(min(prices),2)
+
+def pos_cart_response(request,product):
+    cart=request.session['cart']
+    ids={x['product_id'] for x in cart}
+    names={x['id']:x for x in db.get_products_by_ids(ids)}
+    items=[{'product_id':r['product_id'],'name':names[r['product_id']]['name'],
+            'sku':names[r['product_id']]['sku'],'qty':r['qty'],'price':r['price'],
+            'subtotal':round(r['qty']*r['price'],2)} for r in cart]
+    return JSONResponse({'ok':True,'name':product['name'],'sku':product['sku'],
+        'quantity':next(x['qty'] for x in cart if x['product_id']==product['id']),
+        'items':items,'total':round(sum(r['subtotal'] for r in items),2),
+        'distinct':len(items)})
+
+@app.get('/ventas/buscar')
+def pos_search(request:Request,q:str=''):
+    """Autocomplete: limited product matches, available quantity and best price."""
+    q=q.strip()
+    if len(q)<2:return JSONResponse({'results':[],'message':'Escribí al menos 2 caracteres.'})
+    if len(q)>80:return JSONResponse({'results':[],'message':'La búsqueda no puede superar 80 caracteres.'},status_code=422)
+    rows=db.search_pos_catalog(q,limit=12)
+    cart={r['product_id']:r for r in request.session.get('cart',[])}
+    for p in rows:
+        old=cart.get(p['id'])
+        p['in_cart']=old['qty'] if old else 0
+        if old:p['price']=old['price']
+    return JSONResponse({'results':rows,'message':'' if rows else 'No se encontraron productos para ese código o nombre.'})
+
+@app.post('/ventas/seleccionar')
+async def select_pos_result(request:Request):
+    """Add exactly the selected product ID, even if supplier codes are ambiguous."""
+    f=await verified_form(request)
+    try:
+        pid=int(str(f.get('pid','')))
+        if pid<1:raise ValueError('Producto inválido.')
+        product=db.get_product(pid)
+        if not product:raise ValueError('Producto inexistente.')
+        price=pos_price(pid,request.session.get('cart',[]))
+        append_to_cart(request,pid,1,price)
+        return pos_cart_response(request,product)
+    except (ValueError,TypeError) as err:
+        return JSONResponse({'ok':False,'error':str(err)},status_code=422)
+
 @app.post('/ventas/escanear')
 async def scan_to_cart(request:Request):
     """Small JSON response; scanners act as keyboards and normally send Enter."""
@@ -380,26 +428,9 @@ async def scan_to_cart(request:Request):
     try:
         product=db.find_product_by_scan(f.get('barcode',''))
         pid=product['id']
-        current=next((x for x in request.session.get('cart',[]) if x['product_id']==pid),None)
-        if current:
-            price=current['price']  # Preserve manually overridden price.
-        else:
-            suggested=[o['suggested'] for o in db.get_offers(pid) if o['suggested'] is not None and o['suggested']>0]
-            if not suggested:
-                raise ValueError('Producto sin precio sugerido. Cargá un costo o agregalo manualmente con un precio.')
-            price=round(min(suggested),2)
+        price=pos_price(pid,request.session.get('cart',[]))
         append_to_cart(request,pid,1,price)
-        cart=request.session['cart']
-        ids={x['product_id'] for x in cart}
-        # Only up to 18 product lookups, never load the full catalog.
-        names={x['id']:x for x in db.get_products_by_ids(ids)}
-        items=[{'product_id':r['product_id'],'name':names[r['product_id']]['name'],
-                'sku':names[r['product_id']]['sku'],'qty':r['qty'],'price':r['price'],
-                'subtotal':round(r['qty']*r['price'],2)} for r in cart]
-        return JSONResponse({'ok':True,'name':product['name'],'sku':product['sku'],
-            'quantity':next(x['qty'] for x in cart if x['product_id']==pid),
-            'items':items,'total':round(sum(r['subtotal'] for r in items),2),
-            'distinct':len(items)})
+        return pos_cart_response(request,product)
     except ValueError as err:
         return JSONResponse({'ok':False,'error':str(err)},status_code=422)
 

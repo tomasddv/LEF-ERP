@@ -106,3 +106,47 @@ button,.button{font-family:inherit}
 @media(max-width:1080px){.appearance-grid{grid-template-columns:1fr}.preview-panel{position:static}.dash-charts{grid-template-columns:1fr}}
 @media(max-width:610px){.theme-field-grid{grid-template-columns:1fr 1fr}.preset-list{grid-template-columns:1fr 1fr}.appearance-actions{flex-wrap:wrap}.appearance-actions .button{flex:1}.theme-editor{padding:16px}.preview-kpis strong{font-size:15px}}
 @media print{.dash-charts{break-inside:avoid}}
+
+/* LEF 2.2 barcode point of sale: keyboard-scanner input, no camera and no libraries. */
+.scan-panel{display:flex;gap:17px;align-items:flex-start;padding:23px 25px;margin-bottom:18px}
+.scan-icon{display:grid;place-items:center;background:var(--panel2);color:var(--teal);border:1px solid var(--border);border-radius:13px;width:52px;height:52px;flex:none;font-size:30px}
+.scan-body{flex:1;min-width:0}
+.scan-heading{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.scan-heading h2{font-size:17px;margin:0;color:var(--txt)}
+.scan-form{margin-top:13px}
+.scan-form label{display:block;color:var(--muted);font-size:11px;font-weight:700;margin-bottom:8px}
+.scan-controls{display:flex;gap:10px;align-items:stretch}
+.scan-controls input{flex:1;min-width:130px;padding:13px 15px;color:var(--txt);background:var(--field-bg);border:1px solid var(--border);border-radius:10px;font-size:15px;font-family:monospace;outline:none}
+.scan-controls input:focus{border-color:var(--teal);box-shadow:0 0 0 3px color-mix(in srgb,var(--teal),transparent 80%)}
+.scan-controls .button{flex-shrink:0}
+.scan-status{font-size:12px;color:var(--muted);margin:10px 0 0;min-height:20px}
+.scan-status.scan-success{color:var(--teal);font-weight:750}
+.scan-status.scan-error{color:var(--red,#ff8098);font-weight:750}
+@media(max-width:720px){.scan-panel{padding:17px;gap:10px}.scan-icon{width:39px;height:39px;font-size:24px}.scan-controls{flex-direction:column}.scan-controls .button{width:100%}}
+
+/* LEF 2.3 - cashier product code/name finder */
+.pos-search-panel{padding:22px 25px;margin-bottom:18px}
+.pos-search-top{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;flex-wrap:wrap}
+.pos-search-top h2{font-size:20px;margin:5px 0 6px;font-weight:850}
+.pos-search-top p{margin:0 0 12px;color:var(--muted);font-size:12px}
+.pos-search-controls{position:relative;display:flex;align-items:center;gap:8px;border:1px solid var(--border);background:var(--field-bg);border-radius:12px;padding:2px 13px}
+.pos-search-controls:focus-within{outline:2px solid var(--teal);outline-offset:1px}
+.pos-search-lens{color:var(--teal);font-size:27px;line-height:1}
+.pos-search-controls input{flex:1;min-width:0;padding:13px 6px;font-size:15px;border:0;background:transparent;color:var(--txt);outline:none}
+.pos-search-controls kbd{border:1px solid var(--border);border-radius:6px;padding:4px 7px;font-size:10px;color:var(--muted)}
+.pos-search-help{margin:12px 0 8px;min-height:18px;color:var(--muted);font-size:12px}
+.pos-search-results{display:flex;flex-direction:column;gap:0}
+.pos-search-empty{margin:4px 0 0;padding:16px;color:var(--muted);background:var(--panel2);border-radius:10px;font-size:12px}
+.pos-search-error{color:#ff8fa1}
+.pos-result{display:grid;grid-template-columns:minmax(170px,1fr) minmax(125px,auto) auto;gap:16px;align-items:center;padding:12px 3px;border-top:1px solid var(--border)}
+.pos-result-detail{display:flex;flex-direction:column;min-width:0;gap:2px}
+.pos-result-detail strong{font-size:13px;word-break:break-word}
+.pos-result-codes{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.pos-result-numbers{display:flex;flex-direction:column;gap:2px;align-items:flex-end}
+.pos-result-numbers b{font-size:14px;white-space:nowrap}
+.pos-result-numbers small{font-size:11px;color:var(--muted);white-space:nowrap}
+.pos-result-numbers .pos-stock-good{color:var(--teal)}
+.pos-result-numbers .pos-stock-empty{color:#ff94a5}
+.pos-result-add{white-space:nowrap}
+.pos-result-add:disabled{cursor:not-allowed;opacity:.42}
+@media(max-width:720px){.pos-search-panel{padding:16px}.pos-result{grid-template-columns:minmax(0,1fr) auto;gap:8px}.pos-result-detail{grid-column:1/-1}.pos-result-numbers{align-items:flex-start}.pos-search-controls kbd{display:none}.pos-search-top h2{font-size:17px}}

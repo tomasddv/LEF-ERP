@@ -2,12 +2,12 @@
 <html lang="es">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b1220"><title>{% block pagetitle %}LEF{% endblock %} · Panel comercial</title>
-<link href="/static/style.css?v=4" rel="stylesheet"></head>
+<link href="/static/style.css?v=6" rel="stylesheet"></head>
 <body style="{{theme_css}}">
 <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true"><symbol id="ico-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 5 5" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol><symbol id="ico-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="ico-bell" viewBox="0 0 24 24"><path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5l-2 3m5 2h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol></svg>
 <div class="app-shell">
 <aside class="sidebar" id="sidebar">
-  <a class="brand" href="/"><span class="brand-icon">L<span class="brand-dot">•</span></span><span><strong>LEF</strong><small>ERP COMERCIAL <em>2.1</em></small></span></a>
+  <a class="brand" href="/"><span class="brand-icon">L<span class="brand-dot">•</span></span><span><strong>LEF</strong><small>ERP COMERCIAL <em>2.3</em></small></span></a>
   <p class="nav-label">ESPACIO DE TRABAJO</p>
   <nav class="nav-list">{% for key,url,label,symbol in nav %}<a class="nav-link {% if active==key or (active=='producto' and key=='catalogo') %}active{% endif %}" href="{{url}}"><span class="nav-symbol">{{symbol}}</span><span>{{label}}</span>{% if key=='importar' %}<span class="nav-new">NEW</span>{% endif %}</a>{% endfor %}</nav>
   <div class="sidebar-foot"><div class="mini-status"><span class="live-dot"></span><span><b>Sistema operativo</b><small>Base: {{backend}}</small></span></div><div class="sidebar-tip">Datos reales requieren una base PostgreSQL persistente en Render. <a href="/exportar/backup">Descargar backup ↗</a></div></div>
@@ -20,5 +20,5 @@
 </main>
 <footer class="footer">LEF ERP <span>·</span> Ventas, stock y proveedores conectados <span>·</span> Comprobantes no fiscales</footer>
 </div></div>
-<script src="/static/app.js?v=4" defer></script>
+<script src="/static/app.js?v=6" defer></script>
 </body></html>

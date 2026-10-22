@@ -8,7 +8,7 @@ from decimal import Decimal
 import os
 from pathlib import Path
 from sqlalchemy import (create_engine, MetaData, Table, Column, Integer, String, Float,
-                        Numeric, DateTime, ForeignKey, UniqueConstraint, select, func, and_, or_, desc, text)
+                        Numeric, DateTime, ForeignKey, UniqueConstraint, select, func, and_, or_, desc, text, case)
 from sqlalchemy.pool import NullPool
 from pricing import landed_cost, suggested_price, reorder_calculation
 
@@ -229,6 +229,65 @@ def find_product_by_scan(code):
     if len(rows)>1:raise ValueError('Código compartido por varios productos. Revisá los EAN del catálogo.')
     if not rows:raise ValueError(f'Código {code} no encontrado. Registralo en Catálogo o verificá el EAN.')
     return rows[0]
+
+def search_pos_catalog(term, limit=12):
+    """Limited, case-insensitive POS lookup, including supplier reference codes.
+
+    All lookups are performed in PostgreSQL/SQLite, not by downloading the
+    entire product catalog into the browser. A code shared by suppliers
+    can return multiple products for the cashier to choose explicitly.
+    """
+    term=str(term or '').strip()
+    if len(term)<2 or len(term)>80:return []
+    # Escape LIKE wildcards typed by users, keeping their intent literal.
+    escaped=term.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
+    phrase=f'%{escaped}%'
+    prefix=f'{escaped}%'
+    match_supplier=select(offers.c.id).where(and_(
+        offers.c.product_id==products.c.id,
+        offers.c.supplier_sku.ilike(phrase,escape='\\'))).exists()
+    exact_supplier=select(offers.c.id).where(and_(
+        offers.c.product_id==products.c.id,
+        func.lower(offers.c.supplier_sku)==term.lower())).exists()
+    tests=[products.c.sku.ilike(phrase,escape='\\'),
+           products.c.ean.ilike(phrase,escape='\\'),
+           products.c.barcode.ilike(phrase,escape='\\'),
+           products.c.name.ilike(phrase,escape='\\'),match_supplier]
+    rank=case((or_(func.lower(products.c.sku)==term.lower(),
+                  func.lower(products.c.ean)==term.lower(),
+                  func.lower(products.c.barcode)==term.lower(),exact_supplier),0),
+              (or_(products.c.sku.ilike(prefix,escape='\\'),
+                   products.c.ean.ilike(prefix,escape='\\'),
+                   products.c.name.ilike(prefix,escape='\\')),1),else_=2)
+    rows=all_rows(select(products).where(or_(*tests)).order_by(rank,products.c.name,products.c.id).limit(limit))
+    if not rows:return []
+    ids=[r['id'] for r in rows]
+    stock_rows=all_rows(select(moves.c.product_id,func.sum(moves.c.delta).label('qty'))
+        .where(moves.c.product_id.in_(ids)).group_by(moves.c.product_id))
+    stocks={r['product_id']:int(r['qty'] or 0) for r in stock_rows}
+    offer_rows=all_rows(select(offers,suppliers.c.name.label('supplier'))
+        .join(suppliers,offers.c.supplier_id==suppliers.c.id)
+        .where(offers.c.product_id.in_(ids)).order_by(suppliers.c.name))
+    byproduct=defaultdict(list)
+    for o in offer_rows:byproduct[o['product_id']].append(o)
+    output=[]
+    for p in rows:
+        prices=[]
+        codes=[]
+        for o in byproduct[p['id']]:
+            codes.append({'code':o['supplier_sku'],'supplier':o['supplier']})
+            landed=landed_cost(float(o['cost_pack']) if o['cost_pack'] is not None else None,
+                float(o['units_per_pack']),float(o['freight_unit']),float(o['extra_unit']))
+            price=suggested_price(landed,p['markup'],p['pricing_mode'])
+            if price is not None and price>0:prices.append(price)
+        # Show codes that match the query first, with a small display limit.
+        codes.sort(key=lambda c:(term.lower() not in c['code'].lower(),c['supplier']))
+        output.append({'id':p['id'],'sku':p['sku'],'ean':p['ean'] or '',
+                       'name':p['name'],'category':p['category'],
+                       'stock':stocks.get(p['id'],0),
+                       'price':round(min(prices),2) if prices else None,
+                       'supplier_codes':codes[:3]})
+    return output
 
 def get_offers(product_id=None):
     stmt=select(offers,suppliers.c.name.label('supplier'),products.c.name.label('product_name'),

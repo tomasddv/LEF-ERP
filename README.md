@@ -1,8 +1,14 @@
-# LEF ERP 2.2 — Render Free (512 MB RAM)
+# LEF ERP 2.3 — Render Free (512 MB RAM)
 
 Sistema web liviano para proveedores, listas de precio, comparación de costos, catálogo interno, inventario, punto de venta con **comprobantes internos**, códigos de barras y reposición según ventas. **No emite comprobantes fiscales ante ARCA.**
 
-## Nuevo en LEF 2.2 — Escaneo de códigos de barras en Ventas
+## Nuevo en LEF 2.3 — Buscador de códigos en el facturador
+
+En **Ventas**, debajo del lector, aparece **Buscador de productos**. Escribí al menos dos caracteres de un código LEF, EAN, código de cualquier proveedor o descripción. La lista se actualiza mientras escribís y muestra hasta 12 resultados ordenados por relevancia, con stock, referencias y precio sugerido. Tocá **+ Agregar** (o Enter para el primer artículo disponible) y se suma una unidad al carrito. No se finaliza la venta hasta presionar **Confirmar venta y descontar stock**.
+
+Se preservan las funciones de LEF 2.2: lector USB/Bluetooth, precio manual previamente editado, validación de existencias, etiquetado Code128, costos, reposición y personalización. No hay migraciones de base de datos ni dependencias nuevas. El buscador hace consultas limitadas en SQL para mantener bajo el consumo de RAM en Render Free.
+
+## LEF 2.2 — Escaneo de códigos de barras en Ventas
 
 Conectá un lector **USB o Bluetooth en modo teclado/HID** que lea Code128 y EAN/UPC. En el menú **Ventas → Caja rápida · Lector de códigos**, enfocá el campo y escaneá el código (o escribilo manualmente y presioná Enter). Cada lectura agrega **una unidad** al carrito sin descontar stock hasta confirmar la venta. Si pasás el mismo código otra vez, acumula la cantidad y mantiene un precio editado manualmente. La pantalla se actualiza sin recargarse y reproduce una señal sonora breve cuando el navegador lo permite.
 
