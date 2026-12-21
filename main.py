@@ -37,6 +37,8 @@ if IS_PRODUCTION and (not PASSWORD or len(PASSWORD)<10 or not SECRET or len(SECR
 APP_SECRET=SECRET or secrets.token_hex(32)
 app=FastAPI(title='LEF ERP',docs_url=None,redoc_url=None,openapi_url=None)
 app.mount('/static',StaticFiles(directory=ROOT/'static'),name='static')
+from lef_match_backend import router as lef_match_router
+app.include_router(lef_match_router)
 templates=Jinja2Templates(directory=str(ROOT/'templates'))
 
 NAV=[('dashboard','/','Resumen','◈'),('catalogo','/catalogo','Catálogo','▦'),
@@ -44,6 +46,9 @@ NAV=[('dashboard','/','Resumen','◈'),('catalogo','/catalogo','Catálogo','▦'
      ('inventario','/inventario','Inventario','▤'),('ventas','/ventas','Ventas','◉'),
      ('reposicion','/reposicion','Reposición','↗'),('importar','/importar','Importar listas','⇧'),
      ('personalizacion','/personalizacion','Personalización','✦')]
+
+if os.getenv('LEF_MATCH_DATABASE_URL'):
+    NAV.insert(1,('match','/match/','LEF Match','⇄'))
 
 def money(v):
     try:
@@ -63,7 +68,7 @@ def startup():db.init()
 
 @app.middleware('http')
 async def secure_middleware(request:Request,call_next):
-    if request.url.path not in ('/login','/health') and not request.url.path.startswith('/static/'):
+    if request.url.path not in ('/login','/health','/match') and not request.url.path.startswith(('/static/','/match/')):
         if not request.session.get('auth'):
             return RedirectResponse('/login',status_code=303)
     if request.method=='POST':
