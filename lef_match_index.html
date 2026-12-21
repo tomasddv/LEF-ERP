@@ -10694,37 +10694,59 @@ function intraSpecific(text) {
   const words=text.match(/[a-z0-9]+/g)||[];
   return words.length>=4 || (words.length>=3&&/\d/.test(text));
 }
-function intraCompare(a,b) {
-  if(intraNormalize(a.supplier)!==intraNormalize(b.supplier)||
-     intraNormalize(a.brand)===intraNormalize(b.brand)||a.id===b.id||conflict(a,b))return null;
-  const x=intraNormalize(a.description),y=intraNormalize(b.description),cx=intraCore(x),cy=intraCore(y);
-  if(!intraSpecific(cx)||cx!==cy)return null;
-  if(x===y)return {score:100,reason:'Descripción idéntica'};
-  // Both sides provide different extra specifications: do not suggest as equivalent.
-  if(x!==cx&&y!==cy)return null;
-  return {score:90,reason:'Misma descripción base; falta comparar especificaciones'};
+// Model applications are evidence for a suggestion, not a cross-reference.
+const intraMakes='gm|vw|fiat|ford|renault|peugeot|citroen|toyota|nissan|honda|audi|seat|bmw|hyundai|kia|mazda|suzuki|iveco|mitsubishi|jeep|dodge';
+const intraModelPattern=new RegExp('\\b('+intraMakes+')\\s+(?:\\1\\s+)*([a-z0-9][a-z0-9-]*)','g');
+const intraSystem=/\b(bosch|valeo|denso|hitachi|marelli|delco|mitsuba|mitsubishi)\b/g;
+let intraSource=null,intraIndex=new Map(),intraAppIndex=new Map(),intraProfiles=new Map();
+function intraProfile(r){
+  const text=intraNormalize(r.description), core=intraCore(text);
+  const clean=text.replace(/\([^)]*\)/g,' ').replace(/\s+/g,' ').trim();
+  const apps=new Set([...clean.matchAll(intraModelPattern)].filter(m=>m[2]!==m[1]&&!/^(motor|linea|modelo|todos|varios|camion|diesel|nafta)$/.test(m[2])).map(m=>m[1]+' '+m[2]));
+  const family=clean.split(' ').slice(0,3).join(' ');
+  return {text,core,apps,family,systems:new Set([...text.matchAll(intraSystem)].map(m=>m[1])),supplier:intraNormalize(r.supplier)};
 }
-let intraSource=null,intraIndex=new Map();
+function intraCompare(a,b,ap=intraProfiles.get(a.id)||intraProfile(a),bp=intraProfiles.get(b.id)||intraProfile(b)) {
+  if(ap.supplier!==bp.supplier||intraNormalize(a.brand)===intraNormalize(b.brand)||a.id===b.id||conflict(a,b))return null;
+  const {text:x,core:cx}=ap,{text:y,core:cy}=bp;
+  if(cx===cy&&intraSpecific(cx)){
+    if(x===y)return {score:100,reason:'Descripción idéntica'};
+    if(x!==cx&&y!==cy)return null;
+    return {score:90,reason:'Misma descripción base; falta comparar especificaciones'};
+  }
+  if(ap.family!==bp.family||ap.apps.size<2||bp.apps.size<2)return null;
+  const shared=[...ap.apps].filter(k=>bp.apps.has(k));
+  if(shared.length<2||shared.length!==Math.min(ap.apps.size,bp.apps.size))return null;
+  if(ap.systems.size&&bp.systems.size&&![...ap.systems].some(k=>bp.systems.has(k)))return null;
+  // Explicit contradictory qualifiers are not suggested.
+  if([['horario','antihorario'],['derecho','izquierdo'],['cable largo','cable corto']].some(([one,two])=>
+    new RegExp('\\b'+one+'\\b').test(x)&&new RegExp('\\b'+two+'\\b').test(y)||
+    new RegExp('\\b'+two+'\\b').test(x)&&new RegExp('\\b'+one+'\\b').test(y)))return null;
+  return {score:78,reason:'Mismo tipo y aplicaciones en común: '+shared.join(', ')+'; revisar medidas y variante'};
+}
 function intraEnsure(){
   if(intraSource===base.rows)return;
-  intraSource=base.rows;intraIndex=new Map();
+  intraSource=base.rows;intraIndex=new Map();intraAppIndex=new Map();intraProfiles=new Map();
+  const put=(index,k,r)=>{if(!index.has(k))index.set(k,[]);index.get(k).push(r)};
   for(const r of base.rows){
-    const c=intraCore(r.description);
-    if(!intraSpecific(c))continue;
-    const k=intraNormalize(r.supplier)+'\u0000'+c;
-    if(!intraIndex.has(k))intraIndex.set(k,[]);
-    intraIndex.get(k).push(r);
+    const p=intraProfile(r);
+    if(!intraSpecific(p.core))continue;
+    intraProfiles.set(r.id,p);
+    put(intraIndex,p.supplier+'\u0000'+p.core,r);
+    if(p.apps.size>=2)for(const app of p.apps)put(intraAppIndex,p.supplier+'\u0000'+p.family+'\u0000'+app,r);
   }
 }
 function intraMatches(sku) {
   intraEnsure();
   const out=new Map(),rejected=new Set(state.rejected||[]);
   for(const a of listRefs(sku)){
-    const k=intraNormalize(a.supplier)+'\u0000'+intraCore(a.description);
-    for(const b of intraIndex.get(k)||[]){
+    const p=intraProfiles.get(a.id);if(!p)continue;
+    const refs=new Set(intraIndex.get(p.supplier+'\u0000'+p.core)||[]);
+    if(p.apps.size>=2)for(const app of p.apps)for(const b of intraAppIndex.get(p.supplier+'\u0000'+p.family+'\u0000'+app)||[])refs.add(b);
+    for(const b of refs){
       const z=skuFor(b.id);
       if(!z||z===sku||state.inventory[z]?.active===false||rejected.has(pid({a:a.id,b:b.id})))continue;
-      const result=intraCompare(a,b);
+      const result=intraCompare(a,b,p,intraProfiles.get(b.id));
       if(!result)continue;
       const old=out.get(z);
       if(!old||old.score<result.score)out.set(z,{sku:z,r:b,from:a,...result,intra:true});
