@@ -15,6 +15,7 @@ router=APIRouter(prefix="/match")
 ROOT=Path(__file__).resolve().parent
 SCHEMA="lef_match_demo"
 CATALOG=None
+CATALOG_VERSION=None
 def conf():
     dsn=os.getenv("LEF_MATCH_DATABASE_URL","")
     expected=os.getenv("LEF_MATCH_DB_HOST","")
@@ -54,11 +55,12 @@ def meta(c,lock=False):
 def save_meta(c,m):
     c.execute("UPDATE lef_match_demo.ui_meta SET state=%s::jsonb WHERE id=1",(json.dumps(m,ensure_ascii=False),))
 def fetch_catalog(c):
-    global CATALOG
-    if CATALOG is None:
-        q=c.execute("SELECT data FROM lef_match_demo.catalog_cache WHERE id=1").fetchone()
-        if q:
-            CATALOG=json.loads(gzip.decompress(bytes(q["data"])))
+    global CATALOG,CATALOG_VERSION
+    version=c.execute("SELECT xmin::text AS version FROM lef_match_demo.catalog_cache WHERE id=1").fetchone()
+    if version and (CATALOG is None or CATALOG_VERSION!=version["version"]):
+        q=c.execute("SELECT xmin::text AS version,data FROM lef_match_demo.catalog_cache WHERE id=1").fetchone()
+        CATALOG=json.loads(gzip.decompress(bytes(q["data"])))
+        CATALOG_VERSION=q["version"]
     return CATALOG or {"rows":[],"pairs":[],"links":[],"conflicts":[],"sources":[]}
 def out_state(c):
     m=meta(c)
@@ -382,9 +384,10 @@ def catalog(r:Request):
     auth(r)
     with connect() as c:
         ensure(c)
-        d=fetch_catalog(c)
-        # gzip response keeps the real supplier data private and light.
-        return Response(gzip.compress(json.dumps(d,ensure_ascii=False,separators=(",",":")).encode()),media_type="application/json",headers={"Content-Encoding":"gzip","Cache-Control":"no-store"})
+        q=c.execute("SELECT data FROM lef_match_demo.catalog_cache WHERE id=1").fetchone()
+        if q:
+            return Response(bytes(q["data"]),media_type="application/json",headers={"Content-Encoding":"gzip","Cache-Control":"no-store"})
+        return result({"rows":[],"pairs":[],"links":[],"conflicts":[],"sources":[]})
 @router.get("/api/state")
 def state(r:Request):
     auth(r)
@@ -460,3 +463,4 @@ def qr(r:Request,sku:str):
     path="".join(f"M{x+4} {y+4}h1v1h-1z" for y,row in enumerate(q.modules) for x,v in enumerate(row) if v)
     svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" shape-rendering="crispEdges"><rect width="{n}" height="{n}" fill="white"/><path fill="black" d="{path}"/></svg>'
     return Response(svg,media_type="image/svg+xml",headers={"Cache-Control":"private, no-store"})
+
