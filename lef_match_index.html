@@ -10485,17 +10485,60 @@ function addBrandToCart(sku,key,label){
  let other=state.cart.find(x=>x.sku===sku),l=state.cart.find(x=>x.sku===sku&&(x.brandKey||'')===key);if(l)l.qty++;else state.cart.push({sku,name:z.name,brandKey:key,brandLabel:label,qty:1,price:other?.price??z.price});
  save();if(el('modal').open)el('modal').close();tab('quote');toast('Agregado: '+sku+(label?' · '+label:''));return true
 }
-function chooseQuoteBrand(sku){
- let z=state.inventory[sku],bs=brandsFor(sku);if(!z||!(z.price>0)){toast('Cargá el precio de venta.');return false}
- if(bs.length<=1)return addBrandToCart(sku,bs[0]?.key||'',bs[0]?.label||'');
- el('modalcontent').innerHTML='<h2>Elegí la marca</h2><p><b>'+E(sku)+'</b> · '+E(z.name)+'<br>Stock total: '+E(stockStatus(sku))+'</p>'+bs.map(b=>'<div class="group"><b>'+E(b.label)+'</b> · '+E(brandStockStatus(sku,b.key))+'<br><button class="primary smallbutton" data-sku="'+E(sku)+'" data-key="'+E(b.key)+'" data-label="'+E(b.label)+'" onclick="addBrandToCart(this.dataset.sku,this.dataset.key,this.dataset.label)">Elegir '+E(b.label)+'</button></div>').join('')+(unclassified(sku)>0?'<div class="group">Sin clasificar · '+num(unclassified(sku))+' u.<br><button class="secondary" data-sku="'+E(sku)+'" onclick="addBrandToCart(this.dataset.sku,\'\',\'Sin clasificar\')">Elegir sin clasificar</button></div>':'')+'<small class="muted">Podés cotizar sin stock, pero la venta requiere unidades disponibles de la marca elegida.</small>';
- if(!el('modal').open)el('modal').showModal();return true
+// A QR identifies a shared LEF SKU. Prefer the brand identified by the search;
+ // otherwise pick the brand with the most known available units.
+function preferredQuoteBrand(sku,search=''){
+ let bs=brandsFor(sku),q=norm(search);
+ if(!bs.length)return {key:'',label:''};
+ if(q){
+   let refs=listRefs(sku),exact=refs.filter(r=>norm(r.code)===q||norm(r.brand+' '+r.code)===q||norm(r.brand)===q);
+   let keys=[...new Set(exact.map(r=>brandKey(r.brand)))];
+   if(keys.length===1){let b=bs.find(b=>b.key===keys[0]);if(b)return b}
+ }
+ if(bs.length>1){
+   bs=bs.slice().sort((a,b)=>(brandQty(sku,b.key)??-1)-(brandQty(sku,a.key)??-1)||a.label.localeCompare(b.label));
+   if((brandQty(sku,bs[0].key)??0)===0&&unclassified(sku)>0)return {key:'',label:'Sin clasificar'};
+ }
+ return bs[0];
+}
+function chooseQuoteBrand(sku,search=''){
+ let b=preferredQuoteBrand(sku,search);quoteQuery='';
+ return addBrandToCart(sku,b.key,b.label);
+}
+function quoteMatchDialog(sku,index=-1){
+ let z=state.inventory[sku];if(!z)return;
+ let line=index>=0?state.cart[index]:null;
+ if(index>=0&&(!line||line.sku!==sku))return;
+ let chosen=line?{key:line.brandKey||'',label:line.brandLabel||''}:preferredQuoteBrand(sku,quoteQuery),
+ bs=brandsFor(sku),refs=listRefs(sku);
+ if(!bs.length)bs=[{key:'',label:'SKU sin marca'}];
+ if(brandsFor(sku).length>1&&unclassified(sku)>0)bs.push({key:'',label:'Sin clasificar'});
+ let options=bs.map(b=>{
+   let codes=[...new Set(refs.filter(r=>brandKey(r.brand)===b.key).map(r=>r.code))].join(' · '),
+   stock=b.key?brandStockStatus(sku,b.key):(brandsFor(sku).length?num(unclassified(sku))+' u.':stockStatus(sku)),
+   sel=b.key===chosen.key;
+   return '<div class="group"><div class="group-head"><div><b>'+E(b.label)+'</b> '+(sel?'<span class="badge">Actual</span>':'')+'<br><small>'+E(codes)+'</small><br>'+E(stock)+' · '+fmt(line?.price??z.price)+'</div><button '+(line&&sel?'disabled':'')+' '+(!(z.price>0)&&!line?'disabled':'')+' class="'+(sel?'secondary':'primary')+' smallbutton" data-sku="'+E(sku)+'" data-key="'+E(b.key)+'" data-label="'+E(b.label)+'" data-index="'+index+'" onclick="selectQuoteMatch(this.dataset.sku,this.dataset.key,this.dataset.label,+this.dataset.index)">'+(line?(sel?'Seleccionada':'Reemplazar'):'Usar esta marca')+'</button></div></div>';
+ }).join('');
+ let possible=possibleSkus(sku);
+ el('modalcontent').innerHTML='<h2>Ver matches · '+E(sku)+'</h2><p>'+E(z.name)+'</p><p class="muted">'+(line?'Elegí otra marca para reemplazar esta línea sin cambiar su cantidad.':'Elegí una marca para agregarla al presupuesto.')+' Solo se ofrecen equivalencias confirmadas.</p>'+options+(possible.length?'<p class="muted">Hay '+possible.length+' posibles equivalencias todavía sin confirmar. Revisalas en el catálogo antes de utilizarlas.</p>':'')+'<p><small class="muted">Stock total: '+E(stockStatus(sku))+'</small></p>';
+ if(!el('modal').open)el('modal').showModal();
+}
+function selectQuoteMatch(sku,key,label,index){
+ let z=state.inventory[sku];if(!z||z.active===false)return;
+ if(index<0){quoteQuery='';return addBrandToCart(sku,key,label)}
+ let l=state.cart[index];if(!l||l.sku!==sku)return;
+ if((l.brandKey||'')===key)return;
+ let other=state.cart.findIndex((x,i)=>i!==index&&x.sku===sku&&(x.brandKey||'')===key);
+ if(other>=0){state.cart[other].qty+=l.qty;state.cart.splice(index,1)}
+ else {l.brandKey=key;l.brandLabel=label}
+ quoteQuery='';save();el('modal').close();quote();toast('Reemplazado por '+label+' · '+sku);
+ return true;
 }
 let quoteQuery='';
 function quoteFinder(value){
  let q=norm(value),compact=q.replaceAll(' ','');let exact=exactSku(value);
  if(exact)return [state.inventory[exact]];
- if(!q||q.length<2)return [];
+ if(!q)return [];
  let ts=q.split(' ').filter(Boolean),out=new Map();
  for(let r of rows){let sku=skuFor(r.id),z=state.inventory[sku];if(!sku||!z||z.active===false)continue;
    let text=norm(sku+' '+r.code+' '+r.brand+' '+r.description+' '+r.supplier),short=sku.split('-').at(-1);
@@ -10507,14 +10550,16 @@ function quoteFinder(value){
 }
 function quoteSearchResults(){
  let z=quoteFinder(quoteQuery);
- el('quoteResults').innerHTML=!quoteQuery.trim()?'<p class="muted">Escribí un código completo o parcial, como 00024.</p>':!z.length?'<p class="muted">Sin resultados para esa búsqueda.</p>':z.map(s=>'<div class="group"><div class="group-head"><div><b>'+E(s.sku)+'</b> · '+E(s.name)+'<br><small>'+E(originalCodes(s.sku))+'</small><br>'+stockBadge(s.sku)+' · '+fmt(s.price)+'<br><small>'+brandSummary(s.sku)+'</small></div><div class="actions">'+(s.price>0?'<button class="primary" data-sku="'+E(s.sku)+'" onclick="chooseQuoteBrand(this.dataset.sku)">Agregar</button>':'<button class="secondary" data-sku="'+E(s.sku)+'" onclick="editStock(this.dataset.sku)">Cargar precio</button>')+'<button class="secondary" data-sku="'+E(s.sku)+'" onclick="showSku(this.dataset.sku)">Ver matches</button></div></div></div>').join('')
+ el('quoteResults').innerHTML=!quoteQuery.trim()?'<p class="muted">Escribí un código completo o parcial, como 00024.</p>':!z.length?'<p class="muted">Sin resultados para esa búsqueda.</p>':z.map(s=>'<div class="group"><div class="group-head"><div><b>'+E(s.sku)+'</b> · '+E(s.name)+'<br><small>'+E(originalCodes(s.sku))+'</small><br>'+stockBadge(s.sku)+' · '+fmt(s.price)+'<br><small>'+brandSummary(s.sku)+'</small></div><div class="actions">'+(s.price>0?'<button class="primary" data-sku="'+E(s.sku)+'" onclick="chooseQuoteBrand(this.dataset.sku,quoteQuery)">Agregar</button>':'<button class="secondary" data-sku="'+E(s.sku)+'" onclick="editStock(this.dataset.sku)">Cargar precio</button>')+'<button class="secondary" data-sku="'+E(s.sku)+'" onclick="quoteMatchDialog(this.dataset.sku)">Ver matches</button></div></div></div>').join('')
 }
 function scanSku(value){
- let raw=String(value).trim(),key=resolveScanCode(raw)||exactSku(raw),z=key?state.inventory[key]:null;
- if(!z){if(view==='quote'){quoteQuery=raw;quoteSearchResults();toast('Buscando por código parcial. Elegí el resultado.')}else toast('SKU no encontrado. Usá la búsqueda de repuestos.');return false}
- return chooseQuoteBrand(key)
+ let raw=String(value).trim(),key=resolveScanCode(raw)||exactSku(raw);
+ if(!key&&view==='quote'){let found=quoteFinder(raw);if(found.length===1)key=found[0].sku}
+ if(!key){if(view==='quote'){quoteQuery=raw;el('scaninput').value=raw;quoteSearchResults();toast('Elegí un repuesto de la búsqueda.')}else toast('SKU no encontrado. Usá la búsqueda de repuestos.');return false}
+ if(!(state.inventory[key]?.price>0)){if(view==='quote'){quoteQuery=key;quote();}toast('Cargá el precio de venta antes de presupuestar.');return false}
+ return chooseQuoteBrand(key,raw)
 }
-function quote(){let pending=state.quotes.filter(q=>q.status==='pendiente');el('quote').innerHTML='<div class="panel"><h2>Nuevo presupuesto</h2><p class="muted">Escaneá cualquier SKU con precio configurado, o elegí uno. Si aún no tiene precio, cargalo desde Stock. El presupuesto no modifica el stock.</p><div class="toolbar"><button class="primary" onclick="openQrScanner(\'quote\')">Escanear QR</button><input id="scaninput" type="search" autocomplete="off" placeholder="Escanear / ingresar LEF-M-00001"><button class="primary" onclick="scanSku(el(\'scaninput\').value);quote()">Agregar SKU</button></div><div class="toolbar"><input id="quoteSearch" type="search" placeholder="Buscar por parcial, marca, modelo o código" value="'+E(quoteQuery)+'" style="flex:1"><button class="secondary" onclick="quoteQuery=\'\';quote()">Limpiar</button></div><div id="quoteResults"></div><input id="customer" placeholder="Cliente (opcional)" value="'+E(customer)+'" style="width:100%;margin-bottom:12px"><div class="tablewrap"><table class="table"><thead><tr><th>SKU / producto</th><th>Cant.</th><th>Precio unit.</th><th>Subtotal</th><th></th></tr></thead><tbody>'+state.cart.map((l,i)=>'<tr><td>'+E(l.sku)+'<br>'+E(l.name)+(l.brandLabel?'<br><b>Marca: '+E(l.brandLabel)+'</b>':'')+'</td><td><input type="number" min="1" step="1" value="'+l.qty+'" style="width:76px" onchange="editLine('+i+',this.value,\'qty\')"></td><td><input type="number" min="0" step=".01" value="'+l.price+'" style="width:120px" onchange="editLine('+i+',this.value,\'price\')"></td><td>'+fmt(money2(l.qty*l.price))+'</td><td><button class="secondary smallbutton" onclick="state.cart.splice('+i+',1);save();quote()">Quitar</button></td></tr>').join('')+'</tbody></table></div><div class="flex" style="justify-content:space-between;margin-top:18px"><h2>Total: '+fmt(quoteTotal(state.cart))+'</h2><button class="primary" '+(!state.cart.length?'disabled':'')+' onclick="saveQuote()">Guardar presupuesto</button></div></div><div class="panel"><h2>Presupuestos guardados</h2><p class="muted">Confirmar venta descuenta stock y registra su costo al momento de vender. No se emiten facturas fiscales.</p>'+(state.quotes.length?state.quotes.slice().reverse().map(q=>'<div class="group"><div class="group-head"><div><b>'+E(q.ref)+' · '+E(q.customer||'Consumidor final')+'</b><br>'+fmt(quoteTotal(q.lines))+' · <span class="badge '+(q.status==='pendiente'?'warn':'')+'">'+E(q.status)+'</span></div><div class="actions"><button class="secondary smallbutton" data-ref="'+E(q.ref)+'" onclick="printQuote(this.dataset.ref)">Imprimir PDF</button>'+(q.status==='pendiente'?'<button class="primary smallbutton" data-ref="'+E(q.ref)+'" onclick="confirmDialog(this.dataset.ref)">Confirmar venta</button>':'')+'</div></div></div>').join(''):'<div class="empty">Todavía no hay presupuestos.</div>')+'</div>';el('customer').oninput=()=>customer=el('customer').value;let timer;el('quoteSearch').oninput=()=>{quoteQuery=el('quoteSearch').value;clearTimeout(timer);timer=setTimeout(quoteSearchResults,160)};quoteSearchResults();el('scaninput').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();scanSku(el('scaninput').value);quote();if(!el('modal').open)el('scaninput').focus()}}}
+function quote(){let pending=state.quotes.filter(q=>q.status==='pendiente');el('quote').innerHTML='<div class="panel"><h2>Nuevo presupuesto</h2><p class="muted">Buscá o escaneá un repuesto para agregarlo. Usá «Ver matches» para cambiar la marca de una línea. El presupuesto no modifica el stock.</p><div class="toolbar"><button class="primary" onclick="openQrScanner(\'quote\')">Escanear QR</button><input id="scaninput" type="search" autocomplete="off" placeholder="Buscar por parcial, marca, modelo o código" value="'+E(quoteQuery)+'" style="flex:1"><button class="primary" onclick="scanSku(el(\'scaninput\').value)">Agregar</button><button class="secondary" onclick="quoteQuery=\'\';quote()">Limpiar</button></div><div id="quoteResults"></div><input id="customer" placeholder="Cliente (opcional)" value="'+E(customer)+'" style="width:100%;margin-bottom:12px"><div class="tablewrap"><table class="table"><thead><tr><th>SKU / producto</th><th>Cant.</th><th>Precio unit.</th><th>Subtotal</th><th></th></tr></thead><tbody>'+state.cart.map((l,i)=>'<tr><td>'+E(l.sku)+'<br>'+E(l.name)+(l.brandLabel?'<br><b>Marca: '+E(l.brandLabel)+'</b>':'')+'</td><td><input type="number" min="1" step="1" value="'+l.qty+'" style="width:76px" onchange="editLine('+i+',this.value,\'qty\')"></td><td><input type="number" min="0" step=".01" value="'+l.price+'" style="width:120px" onchange="editLine('+i+',this.value,\'price\')"></td><td>'+fmt(money2(l.qty*l.price))+'</td><td><div class="actions"><button class="secondary smallbutton" data-sku="'+E(l.sku)+'" data-index="'+i+'" onclick="quoteMatchDialog(this.dataset.sku,+this.dataset.index)">Ver matches</button><button class="secondary smallbutton" onclick="state.cart.splice('+i+',1);save();quote()">Quitar</button></div></td></tr>').join('')+'</tbody></table></div><div class="flex" style="justify-content:space-between;margin-top:18px"><h2>Total: '+fmt(quoteTotal(state.cart))+'</h2><button class="primary" '+(!state.cart.length?'disabled':'')+' onclick="saveQuote()">Guardar presupuesto</button></div></div><div class="panel"><h2>Presupuestos guardados</h2><p class="muted">Confirmar venta descuenta stock y registra su costo al momento de vender. No se emiten facturas fiscales.</p>'+(state.quotes.length?state.quotes.slice().reverse().map(q=>'<div class="group"><div class="group-head"><div><b>'+E(q.ref)+' · '+E(q.customer||'Consumidor final')+'</b><br>'+fmt(quoteTotal(q.lines))+' · <span class="badge '+(q.status==='pendiente'?'warn':'')+'">'+E(q.status)+'</span></div><div class="actions"><button class="secondary smallbutton" data-ref="'+E(q.ref)+'" onclick="printQuote(this.dataset.ref)">Imprimir PDF</button>'+(q.status==='pendiente'?'<button class="primary smallbutton" data-ref="'+E(q.ref)+'" onclick="confirmDialog(this.dataset.ref)">Confirmar venta</button>':'')+'</div></div></div>').join(''):'<div class="empty">Todavía no hay presupuestos.</div>')+'</div>';el('customer').oninput=()=>customer=el('customer').value;let timer;el('scaninput').oninput=()=>{quoteQuery=el('scaninput').value;clearTimeout(timer);timer=setTimeout(quoteSearchResults,160)};quoteSearchResults();el('scaninput').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();clearTimeout(timer);scanSku(el('scaninput').value);if(!el('modal').open)el('scaninput')?.focus()}}}
 function editLine(i,val,key){let n=Number(val);if(val===''||!Number.isFinite(n)||n<0||key==='qty'&&(!Number.isInteger(n)||n<1)||key==='price'&&n<=0){toast('Valor incorrecto.');quote();return}if(key==='price'){let sku=state.cart[i].sku;for(let l of state.cart)if(l.sku===sku)l.price=money2(n)}else state.cart[i].qty=n;save();quote()}
 function saveQuote(){if(!state.cart.length)return;let ref='P-'+String(state.nextQuote++).padStart(5,'0');state.quotes.push({ref,customer,at:new Date().toISOString(),status:'pendiente',lines:JSON.parse(JSON.stringify(state.cart))});state.cart=[];customer='';save();quote();toast('Presupuesto '+ref+' guardado. Stock sin cambios.')}
 function confirmDialog(ref){let q=state.quotes.find(x=>x.ref===ref);if(!q||q.status!=='pendiente')return;el('modalcontent').innerHTML='<h2>¿Confirmar venta de '+E(ref)+'?</h2><p>Se registrará '+fmt(quoteTotal(q.lines))+' y se descontarán '+qtyTotal(q.lines)+' unidades. Venta de demostración: se registra únicamente en Neon de prueba.</p><p>'+q.lines.map(l=>E(l.sku)+' · '+E(l.brandLabel||'Sin marca')+' × '+l.qty).join('<br>')+'</p><button class="primary" data-ref="'+E(ref)+'" onclick="confirmSale(this.dataset.ref)">Confirmar venta</button>';el('modal').showModal()}
@@ -10564,8 +10609,8 @@ function acceptQr(raw){
  if(!sku){let value=String(raw||'');if(value!==qrLastInvalid){qrLastInvalid=value;qrStatus('QR no reconocido como SKU activo de LEF. Probá otra etiqueta o ingresá el código.')}return false}
  const mode=qrMode;closeQrScanner();
  if(mode==='quote'){
-   if(scanSku(sku)){tab('quote');toast('QR leído: '+sku)}
-   else{query=sku;provider='';page=1;tab('catalog');toast('QR leído. Cargá precio de venta para poder presupuestar.')}
+   if(scanSku(sku)){toast('QR leído: '+sku)}
+   else{quoteQuery=sku;tab('quote');toast('QR leído. Cargá precio de venta para poder presupuestar.')}
  }else{query=sku;provider='';page=1;tab('catalog');toast('QR leído: '+sku)}
  return true;
 }
