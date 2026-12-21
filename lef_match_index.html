@@ -10675,6 +10675,106 @@ function openQrScanner(mode){
 el('qrScanner').addEventListener('close',stopQrCamera);
 window.addEventListener('pagehide',stopQrCamera);
 
+// Search equivalent-looking alternatives within a supplier, without merging inventory.
+// Lazy index: neither catalogue prices nor reference IDs are embedded in source control.
+function intraNormalize(s) {
+  return String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/_x000d_/g,' ').replace(/volkswagen/g,'vw').replace(/chevrolet|general motors/g,'gm')
+    .replace(/\s*([.,\/×+–-])\s*/g,'$1').replace(/\s+/g,' ').trim();
+}
+function intraCore(desc) {
+  let n=intraNormalize(desc);
+  // Strip only an additional technical suffix; do not strip application qualifiers
+  // (e.g. con/sin A/A, colours, positions, model designations).
+  let m=n.match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+  if(m&&/\d/.test(m[2])&&/^(?:[\d\s.,\/º°cavwmx×+–-]|(?:terminales?|pines?|vias?|mm|amp|ohm|bar|kg|rpm|hz|kw|watt|volts?))*$/i.test(m[2])) return m[1].trim();
+  return n;
+}
+function intraSpecific(text) {
+  const words=text.match(/[a-z0-9]+/g)||[];
+  return words.length>=4 || (words.length>=3&&/\d/.test(text));
+}
+function intraCompare(a,b) {
+  if(intraNormalize(a.supplier)!==intraNormalize(b.supplier)||
+     intraNormalize(a.brand)===intraNormalize(b.brand)||a.id===b.id||conflict(a,b))return null;
+  const x=intraNormalize(a.description),y=intraNormalize(b.description),cx=intraCore(x),cy=intraCore(y);
+  if(!intraSpecific(cx)||cx!==cy)return null;
+  if(x===y)return {score:100,reason:'Descripción idéntica'};
+  // Both sides provide different extra specifications: do not suggest as equivalent.
+  if(x!==cx&&y!==cy)return null;
+  return {score:90,reason:'Misma descripción base; falta comparar especificaciones'};
+}
+let intraSource=null,intraIndex=new Map();
+function intraEnsure(){
+  if(intraSource===base.rows)return;
+  intraSource=base.rows;intraIndex=new Map();
+  for(const r of base.rows){
+    const c=intraCore(r.description);
+    if(!intraSpecific(c))continue;
+    const k=intraNormalize(r.supplier)+'\u0000'+c;
+    if(!intraIndex.has(k))intraIndex.set(k,[]);
+    intraIndex.get(k).push(r);
+  }
+}
+function intraMatches(sku) {
+  intraEnsure();
+  const out=new Map(),rejected=new Set(state.rejected||[]);
+  for(const a of listRefs(sku)){
+    const k=intraNormalize(a.supplier)+'\u0000'+intraCore(a.description);
+    for(const b of intraIndex.get(k)||[]){
+      const z=skuFor(b.id);
+      if(!z||z===sku||state.inventory[z]?.active===false||rejected.has(pid({a:a.id,b:b.id})))continue;
+      const result=intraCompare(a,b);
+      if(!result)continue;
+      const old=out.get(z);
+      if(!old||old.score<result.score)out.set(z,{sku:z,r:b,from:a,...result,intra:true});
+    }
+  }
+  return [...out.values()].sort((a,b)=>b.score-a.score||a.r.brand.localeCompare(b.r.brand)||a.r.code.localeCompare(b.r.code));
+}
+function intraReview(from,to){
+  // Existing verification screen and transactional link action protect stock/history.
+  manualA=canonical(from);manualB=null;manualCompare(to);
+  if(!el('modal').open)el('modal').showModal();
+}
+let intraChoice=null;
+function intraChoose(sku,target,ref,index){
+  const x=intraMatches(sku).find(v=>v.sku===target&&v.r.id===ref);
+  const z=state.inventory[target];
+  if(!x||!z||!(z.price>0)||index>=0&&state.cart[index]?.sku!==sku)return;
+  intraChoice={sku,target,ref,index};
+  el('modalcontent').innerHTML='<h2>Verificar alternativa</h2><div class="compare">'+card(x.from)+card(x.r)+'</div><p class="note">No se unifican los SKU ni el stock. Confirmá que la pieza es intercambiable para este cliente. Se aplicará el precio de venta de la alternativa: '+fmt(state.cart.find(l=>l.sku===target)?.price??z.price)+'.</p><label class="check"><input type="checkbox" id="intraVerified" onchange="el(\'intraUse\').disabled=!this.checked"> Verifiqué compatibilidad de la pieza y sus características.</label><button class="primary" id="intraUse" disabled onclick="intraUse()">Usar en presupuesto</button>';
+}
+function intraUse(){
+  if(!intraChoice||!el('intraVerified')?.checked)return;
+  const {sku,target,ref,index}=intraChoice;
+  const x=intraMatches(sku).find(v=>v.sku===target&&v.r.id===ref);
+  const z=state.inventory[target],line=index>=0?state.cart[index]:null;
+  if(!x||!z||!(z.price>0)||index>=0&&line?.sku!==sku)return;
+  const key=brandKey(x.r.brand),label=x.r.brand;
+  intraChoice=null;
+  if(index<0){quoteQuery='';return addBrandToCart(target,key,label)}
+  const qty=line.qty,other=state.cart.find((l,i)=>i!==index&&l.sku===target&&l.brandKey===key);
+  const price=state.cart.find(l=>l.sku===target)?.price??z.price;
+  if(other){other.qty+=qty;state.cart.splice(index,1)}
+  else state.cart[index]={sku:target,name:z.name,brandKey:key,brandLabel:label,qty,price};
+  quoteQuery='';save();el('modal').close();quote();toast('Alternativa incorporada sin modificar stock.');
+}
+function intraSection(sku,quoteMode=false,index=-1) {
+  const p=intraMatches(sku);
+  if(!p.length)return '';
+  return '<section class="group" data-lef-intra="1"><h3>Otras marcas del mismo proveedor ('+num(p.length)+')</h3><p class="muted">Coincidencias de catálogo para revisar. Cada SKU conserva sus precios, QR y stock hasta confirmar compatibilidad.</p>'+
+    p.map(x=>'<div class="group-head" style="padding:10px 0;border-bottom:1px solid #e1e5ec"><div><b>'+E(x.r.brand)+' · '+E(x.r.code)+'</b> <span class="badge">'+E(x.r.supplier)+'</span><br><small>'+E(x.r.description)+'</small><br><small>'+E(x.reason)+' · '+E(x.sku)+' · '+E(brandStockStatus(x.sku,brandKey(x.r.brand)))+' · Total SKU: '+stockBadge(x.sku)+' · Lista: '+fmt(x.r.price)+'</small></div><div class="actions"><button class="secondary smallbutton" data-a="'+E(x.from.id)+'" data-b="'+E(x.r.id)+'" onclick="intraReview(this.dataset.a,this.dataset.b)">Comparar y vincular</button>'+(quoteMode?'<button class="primary smallbutton" '+(!(state.inventory[x.sku]?.price>0)?'disabled title="Cargá el precio de venta del SKU"':'')+' data-sku="'+E(sku)+'" data-target="'+E(x.sku)+'" data-ref="'+E(x.r.id)+'" data-index="'+index+'" onclick="intraChoose(this.dataset.sku,this.dataset.target,this.dataset.ref,+this.dataset.index)">Usar tras verificar</button>':'')+'</div></div>').join('')+'</section>';
+}
+const originalSkuOverview=skuOverview;
+skuOverview=function(sku,modal=false){return originalSkuOverview(sku,modal)+intraSection(sku)};
+const originalQuoteMatchDialog=quoteMatchDialog;
+quoteMatchDialog=function(sku,index=-1){
+  if(!state.inventory[sku]||(index>=0&&state.cart[index]?.sku!==sku))return;
+  originalQuoteMatchDialog(sku,index);
+  if(el('modal').open)el('modalcontent').insertAdjacentHTML('beforeend',intraSection(sku,true,index));
+};
+
 start();
 
 </script></body></html>
