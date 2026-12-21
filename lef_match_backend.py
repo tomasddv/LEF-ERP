@@ -45,6 +45,8 @@ def ensure(c):
     c.execute("CREATE TABLE IF NOT EXISTS lef_match_demo.catalog_sku (ref_id text PRIMARY KEY, sku text NOT NULL REFERENCES lef_match_demo.sku)")
     c.execute("CREATE INDEX IF NOT EXISTS catalog_sku_sku_idx ON lef_match_demo.catalog_sku(sku)")
     c.execute("CREATE TABLE IF NOT EXISTS lef_match_demo.sku_alias (old_sku text PRIMARY KEY REFERENCES lef_match_demo.sku, new_sku text NOT NULL REFERENCES lef_match_demo.sku)")
+    c.execute("CREATE TABLE IF NOT EXISTS lef_match_demo.stock_marca (sku text NOT NULL REFERENCES lef_match_demo.sku, marca_key text NOT NULL, cantidad integer NOT NULL CHECK(cantidad>=0), PRIMARY KEY(sku,marca_key))")
+    c.execute("CREATE TABLE IF NOT EXISTS lef_match_demo.presupuesto_marca (presupuesto_id bigint NOT NULL REFERENCES lef_match_demo.presupuesto, sku text NOT NULL REFERENCES lef_match_demo.sku, marca_key text NOT NULL, marca_label text NOT NULL, cantidad integer NOT NULL CHECK(cantidad>0), PRIMARY KEY(presupuesto_id,sku,marca_key))")
     # Two explicitly fictitious SKUs in the dedicated branch. Idempotent.
     c.execute("INSERT INTO lef_match_demo.sku(sku,descripcion,stock,minimo,costo,precio) VALUES ('LEF-M-00001','Conector 2 vías · EJEMPLO FICTICIO',5,3,2200,3500),('LEF-M-00002','Ficha 1 vía · EJEMPLO FICTICIO',2,4,1500,2800) ON CONFLICT DO NOTHING")
 def meta(c,lock=False):
@@ -65,15 +67,21 @@ def out_state(c):
         inv[s["sku"]]={"sku":s["sku"],"name":s["descripcion"],"stock":s["stock"],"min":s["minimo"],"cost":float(s["costo"]) or None,"price":float(s["precio"]) or None,"active":s["activo"],"demo":s["sku"] in {"LEF-M-00001","LEF-M-00002"}}
     quotes=[]
     for q in c.execute("SELECT * FROM lef_match_demo.presupuesto ORDER BY id").fetchall():
-        lines=c.execute("SELECT l.sku,l.cantidad,l.precio_unit,s.descripcion FROM lef_match_demo.presupuesto_linea l JOIN lef_match_demo.sku s USING(sku) WHERE l.presupuesto_id=%s ORDER BY l.sku",(q["id"],)).fetchall()
-        quotes.append({"ref":q["referencia"],"customer":q["cliente"],"status":q["estado"],"at":q["creado"].isoformat(),"lines":[{"sku":l["sku"],"name":l["descripcion"],"qty":l["cantidad"],"price":float(l["precio_unit"])} for l in lines]})
+        lines=c.execute("""SELECT l.sku,COALESCE(v.cantidad,l.cantidad) cantidad,l.precio_unit,s.descripcion,v.marca_key,v.marca_label
+          FROM lef_match_demo.presupuesto_linea l JOIN lef_match_demo.sku s USING(sku)
+          LEFT JOIN lef_match_demo.presupuesto_marca v ON v.presupuesto_id=l.presupuesto_id AND v.sku=l.sku
+          WHERE l.presupuesto_id=%s ORDER BY l.sku,v.marca_key""",(q["id"],)).fetchall()
+        quotes.append({"ref":q["referencia"],"customer":q["cliente"],"status":q["estado"],"at":q["creado"].isoformat(),"lines":[{"sku":l["sku"],"name":l["descripcion"],"qty":l["cantidad"],"price":float(l["precio_unit"]),"brandKey":l["marca_key"] or "","brandLabel":l["marca_label"] or ""} for l in lines]})
     sales=[]
     for s in c.execute("""SELECT p.referencia,v.fecha, sum(l.cantidad*l.precio_unit) total,sum(l.cantidad*l.costo_unit) costo
         FROM lef_match_demo.venta v JOIN lef_match_demo.presupuesto p ON p.id=v.presupuesto_id JOIN lef_match_demo.venta_linea l ON l.venta_id=v.id GROUP BY v.id,p.referencia,v.fecha ORDER BY v.fecha""").fetchall():
         sales.append({"ref":s["referencia"],"at":s["fecha"].isoformat(),"total":float(s["total"]),"cost":float(s["costo"]),"margin":float(s["total"]-s["costo"])})
     mapping={r["ref_id"]:r["sku"] for r in c.execute("SELECT ref_id,sku FROM lef_match_demo.catalog_sku")}
     aliases={r["old_sku"]:r["new_sku"] for r in c.execute("SELECT old_sku,new_sku FROM lef_match_demo.sku_alias")}
-    return {"skuByRef":mapping,"skuAliases":aliases,"groups":m["groups"],"rejected":m["rejected"],"next":m["next"],"inventory":inv,"quotes":quotes,"sales":sales,"importRows":[],"importPairs":[],"movs":[]}
+    stock_by_brand={}
+    for r in c.execute("SELECT sku,marca_key,cantidad FROM lef_match_demo.stock_marca"):
+        stock_by_brand.setdefault(r["sku"],{})[r["marca_key"]]=r["cantidad"]
+    return {"stockByBrand":stock_by_brand,"skuByRef":mapping,"skuAliases":aliases,"groups":m["groups"],"rejected":m["rejected"],"next":m["next"],"inventory":inv,"quotes":quotes,"sales":sales,"importRows":[],"importPairs":[],"movs":[]}
 def integer(v,minval=0,maxval=1000000):
     if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or int(v)!=v or not minval<=v<=maxval:raise ValueError("Cantidad inválida.")
     return int(v)
@@ -214,6 +222,75 @@ def link(c,m,cat,ids,confirmed):
         if actual["sku"]!=g["id"]:raise ValueError("Referencia ya vinculada a otro SKU.")
     g["members"]=allids
     return g["id"]
+def sku_brands(c,sku):
+    # A brand is a physical variant; two suppliers of the same brand are not two stock piles.
+    return {x["marca"].strip().lower():x["marca"].strip() for x in c.execute("SELECT DISTINCT marca FROM lef_match_demo.referencia WHERE sku=%s ORDER BY marca",(sku,))}
+
+def variant_rows(c,sku):
+    return {r["marca_key"]:r["cantidad"] for r in c.execute("SELECT marca_key,cantidad FROM lef_match_demo.stock_marca WHERE sku=%s",(sku,))}
+
+def variant_stock_edit(c,a):
+    sku=a.get("sku"); brands=sku_brands(c,sku)
+    if not brands:raise ValueError("Este SKU no tiene marca de catálogo.")
+    old=c.execute("SELECT stock FROM lef_match_demo.sku WHERE sku=%s AND activo FOR UPDATE",(sku,)).fetchone()
+    if not old:raise ValueError("SKU no encontrado.")
+    items=a.get("items")
+    if not isinstance(items,list) or len(items)!=len(brands):raise ValueError("Completá todas las marcas.")
+    values={}
+    for x in items:
+        if not isinstance(x,dict):raise ValueError("Marca inválida.")
+        k=x.get("brandKey")
+        if k not in brands or k in values:raise ValueError("Marca inválida o repetida.")
+        values[k]=integer(x.get("qty"))
+    unallocated=integer(a.get("unallocated",0))
+    total=sum(values.values())+unallocated
+    if total>1000000:raise ValueError("Stock total demasiado grande.")
+    for k,n in values.items():
+        c.execute("INSERT INTO lef_match_demo.stock_marca VALUES(%s,%s,%s) ON CONFLICT(sku,marca_key) DO UPDATE SET cantidad=EXCLUDED.cantidad",(sku,k,n))
+    c.execute("UPDATE lef_match_demo.sku SET stock=%s WHERE sku=%s",(total,sku))
+    if total!=old["stock"]:c.execute("INSERT INTO lef_match_demo.stock_mov(sku,delta,motivo) VALUES(%s,%s,'AJUSTE POR MARCA DEMO')",(sku,total-old["stock"]))
+
+def sale_brand_plan(total,brands,allocated,charges):
+    """Return explicit brand decrements, protecting common stock and unknown allocation."""
+    if sum(allocated.values())>total:raise ValueError("Stock por marca supera el total; revisalo.")
+    remaining=dict(allocated);unassigned=total-sum(remaining.values());decrements={}
+    for brand,qty in charges:
+        if brand:
+            if brand not in brands:raise ValueError("Marca no disponible para ese SKU.")
+            available=remaining.get(brand,0)
+            # One real brand only: historic total belongs to that sole known brand.
+            if len(brands)==1:
+                if qty>available+unassigned:raise ValueError("Stock insuficiente de esa marca.")
+                assigned=min(available,qty);unassigned-=qty-assigned
+            else:
+                if qty>available:raise ValueError("Stock insuficiente de esa marca.")
+                assigned=qty
+            remaining[brand]=available-assigned;decrements[brand]=decrements.get(brand,0)+assigned
+        else:
+            if qty>unassigned:raise ValueError("Stock sin clasificar insuficiente. Elegí una marca.")
+            unassigned-=qty
+    return decrements
+
+def sale_with_brand(c,reference):
+    p=c.execute("SELECT id,estado FROM lef_match_demo.presupuesto WHERE referencia=%s FOR UPDATE",(reference,)).fetchone()
+    if not p:raise ValueError("Presupuesto inexistente.")
+    if p["estado"]=="vendido":return c.execute("SELECT lef_match_demo.confirmar_venta(%s)",(p["id"],)).fetchone()
+    # Same transaction and SKU-level locks as the existing atomic sale function.
+    plan=[]
+    lines=c.execute("SELECT sku,cantidad FROM lef_match_demo.presupuesto_linea WHERE presupuesto_id=%s ORDER BY sku",(p["id"],)).fetchall()
+    for line in lines:
+        sku=line["sku"]; st=c.execute("SELECT stock,activo FROM lef_match_demo.sku WHERE sku=%s FOR UPDATE",(sku,)).fetchone()
+        if not st or not st["activo"]:raise ValueError("SKU inactivo.")
+        brands=sku_brands(c,sku);allocated=variant_rows(c,sku)
+        vs=c.execute("SELECT marca_key,cantidad FROM lef_match_demo.presupuesto_marca WHERE presupuesto_id=%s AND sku=%s ORDER BY marca_key",(p["id"],sku)).fetchall()
+        charges=[(v["marca_key"],v["cantidad"]) for v in vs] if vs else [(next(iter(brands)) if len(brands)==1 else "",line["cantidad"])]
+        if sum(n for _,n in charges)!=line["cantidad"]:raise ValueError("Las cantidades por marca no coinciden con el presupuesto.")
+        for key,n in sale_brand_plan(st["stock"],brands,allocated,charges).items():
+            if n:plan.append((n,sku,key))
+    result=c.execute("SELECT lef_match_demo.confirmar_venta(%s)",(p["id"],)).fetchone()
+    for n,sku,k in plan:c.execute("UPDATE lef_match_demo.stock_marca SET cantidad=cantidad-%s WHERE sku=%s AND marca_key=%s",(n,sku,k))
+    return result
+
 def command(c,a):
     m=meta(c,True);act=a.get("action")
     if act=="link":
@@ -237,33 +314,47 @@ def command(c,a):
         c.execute("DELETE FROM lef_match_demo.referencia WHERE sku=%s",(sku,))
         c.execute("UPDATE lef_match_demo.sku SET activo=false WHERE sku=%s",(sku,))
         m["groups"]=[x for x in m["groups"] if x["id"]!=sku]
+    elif act=="stock_marca":
+        variant_stock_edit(c,a)
     elif act=="stock":
         sku=a.get("sku");n=integer(a.get("stock"));mi=integer(a.get("min"));co=money(a.get("cost"));pr=money(a.get("price"))
         if co<=0 or pr<=0:raise ValueError("Ingresá un costo y precio mayores que cero.")
         s=c.execute("SELECT stock FROM lef_match_demo.sku WHERE sku=%s AND activo FOR UPDATE",(sku,)).fetchone()
         if not s:raise ValueError("SKU no encontrado.")
+        allocated=sum(variant_rows(c,sku).values())
+        if n<allocated:raise ValueError("El stock total no puede ser menor al stock por marca. Ajustá las cantidades por marca.")
         c.execute("UPDATE lef_match_demo.sku SET stock=%s,minimo=%s,costo=%s,precio=%s WHERE sku=%s",(n,mi,co,pr,sku))
         if n!=s["stock"]:c.execute("INSERT INTO lef_match_demo.stock_mov(sku,delta,motivo) VALUES(%s,%s,'AJUSTE DEMO')",(sku,n-s["stock"]))
     elif act=="quote":
         lines=a.get("lines")
         if not isinstance(lines,list) or not 1<=len(lines)<=100:raise ValueError("Presupuesto vacío o demasiado grande.")
-        clean=[];seen=set()
+        clean=[];seen=set();totals={}
         for l in lines:
+            if not isinstance(l,dict):raise ValueError("Renglón inválido.")
             sku=l.get("sku");qty=integer(l.get("qty"),1,100000);p=money(l.get("price"))
-            if sku in seen or p<=0:raise ValueError("SKU repetido o precio inválido.")
+            if p<=0:raise ValueError("Precio inválido.")
             if not c.execute("SELECT 1 FROM lef_match_demo.sku WHERE sku=%s AND activo AND precio>0",(sku,)).fetchone():raise ValueError("SKU no disponible.")
-            seen.add(sku);clean.append((sku,qty,p))
+            brands=sku_brands(c,sku)
+            brand=l.get("brandKey","")
+            if not isinstance(brand,str):raise ValueError("Marca inválida.")
+            if not brand and len(brands)==1:brand=next(iter(brands))
+            if brand and brand not in brands:raise ValueError("Marca inválida.")
+            label=brands.get(brand,"Sin clasificar" if brands else "")
+            if (sku,brand) in seen:raise ValueError("SKU y marca repetidos.")
+            seen.add((sku,brand))
+            if sku in totals and totals[sku][1]!=p:raise ValueError("Usá el mismo precio unitario para las marcas de un SKU.")
+            totals[sku]=(totals.get(sku,(0,p))[0]+qty,p)
+            clean.append((sku,brand,label,qty))
         req=str(a.get("request_id",""))
         if not re.fullmatch(r"[a-zA-Z0-9-]{16,80}",req):raise ValueError("Referencia de solicitud inválida.")
         reference="P-"+req
         q=c.execute("SELECT id FROM lef_match_demo.presupuesto WHERE referencia=%s",(reference,)).fetchone()
         if not q:
             q=c.execute("INSERT INTO lef_match_demo.presupuesto(referencia,cliente) VALUES(%s,%s) RETURNING id",(reference,str(a.get("customer",""))[:120])).fetchone()
-            for s,n,p in clean:c.execute("INSERT INTO lef_match_demo.presupuesto_linea(presupuesto_id,sku,cantidad,precio_unit) VALUES(%s,%s,%s,%s)",(q["id"],s,n,p))
+            for sku,(qty,p) in totals.items():c.execute("INSERT INTO lef_match_demo.presupuesto_linea(presupuesto_id,sku,cantidad,precio_unit) VALUES(%s,%s,%s,%s)",(q["id"],sku,qty,p))
+            for sku,brand,label,qty in clean:c.execute("INSERT INTO lef_match_demo.presupuesto_marca VALUES(%s,%s,%s,%s,%s)",(q["id"],sku,brand,label,qty))
     elif act=="sale":
-        q=c.execute("SELECT id FROM lef_match_demo.presupuesto WHERE referencia=%s",(a.get("ref"),)).fetchone()
-        if not q:raise ValueError("Presupuesto inexistente.")
-        c.execute("SELECT lef_match_demo.confirmar_venta(%s)",(q["id"],))
+        sale_with_brand(c,a.get("ref"))
     else:raise ValueError("Acción no permitida.")
     save_meta(c,m)
     return out_state(c)
